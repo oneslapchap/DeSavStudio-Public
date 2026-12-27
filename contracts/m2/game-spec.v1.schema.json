@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion","gameId","generatorVersion","engineVersion","seed","variant","components","assets"],
+  "properties": {
+    "schemaVersion": {"const": 1},
+    "gameId": {"enum": ["tidal-post","clockwork-rain"]},
+    "generatorVersion": {"const": "1.0.0"},
+    "engineVersion": {"const": "4.8"},
+    "seed": {"type": "integer","minimum": 0,"maximum": 2147483647},
+    "variant": {"type": "integer","minimum": 0,"maximum": 3},
+    "components": {"type": "object"},
+    "assets": {"type": "array"}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"gameId": {"const": "tidal-post"}}},
+      "then": {"properties": {
+        "components": {"enum": [
+          {"lifecycle":"1.0.0","arcade-input":"1.0.0","arcade-audio":"1.0.0","tidal-routes":"1.0.0"},
+          {"lifecycle":"1.0.0","arcade-input":"1.1.0","arcade-audio":"1.0.0","tidal-routes":"1.0.0"}
+        ]},
+        "assets": {"const": ["tidal-post-procedural-v1"]}
+      }}
+    },
+    {
+      "if": {"properties": {"gameId": {"const": "clockwork-rain"}}},
+      "then": {"properties": {
+        "components": {"const": {"lifecycle":"1.0.0","arcade-input":"1.0.0","arcade-audio":"1.0.0","rain-gates":"1.0.0"}},
+        "assets": {"const": ["clockwork-rain-procedural-v1"]}
+      }}
+    }
+  ]
+}

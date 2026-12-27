@@ -1,0 +1,24 @@
+.prototype-art {
+    display: grid;
+    place-items: center;
+    color: color-mix(in srgb, var(--spark) 82%, white);
+    background: radial-gradient(ellipse at 42% 100%, var(--haze), transparent 78%), var(--sky);
+}
+.prototype-art svg {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    filter: drop-shadow(0 6px 12px #0e0a2940);
+    transition: transform 160ms ease;
+}
+.cosmos { --haze: #473b95; --sky: #110e2b; }
+.reef { --haze: #0c828d; --sky: #042146; }
+.forest { --haze: #457846; --sky: #10251c; }
+.dusk { --haze: #b25659; --sky: #2e1441; }
+.glacier { --haze: #588cc0; --sky: #102044; }
+.desert { --haze: #bc783d; --sky: #3c1327; }
+.garden { --haze: #729348; --sky: #12363b; }
+.neon { --haze: #871d99; --sky: #121b4c; }
+@media (prefers-reduced-motion: no-preference) {
+    .prototype-art:hover svg { transform: scale(1.05); }
+}

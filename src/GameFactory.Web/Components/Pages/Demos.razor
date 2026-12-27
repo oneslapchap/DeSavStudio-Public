@@ -1,0 +1,141 @@
+@page "/demos"
+@using GameFactory.Web
+@using GameFactory.Repositories
+@inject Studio Studio
+@inject IGameRepositories Repositories
+@implements IDisposable
+
+<PageTitle>Playable 3D demos · DeSav Studio</PageTitle>
+<div class="studio-shell">
+    <header class="studio-top">
+        <a class="wordmark" href="/"><span class="brand-mark" aria-hidden="true">✦</span> DeSav Studio</a>
+        <nav class="studio-nav" aria-label="Studio">
+            <a href="/">Library</a>
+            <a href="/demos" aria-current="page">3D demos</a>
+            <a href="/codex-production">Create game</a>
+        </nav>
+        <span class="local-status"><span aria-hidden="true"></span> No model calls</span>
+    </header>
+    <main class="studio-content">
+        <h1>Playable 3D demos</h1>
+        <p class="intro">Try the cameras, controls and sound in Godot. Play locally without adding a game to your Library or GitHub.</p>
+        <section class="feature" aria-labelledby="selected-demo">
+            <img class="gameplay" src="@Shot(selection)" width="1280" height="720" alt="@selection.ImageDescription" />
+            <div class="detail">
+                <p class="eyebrow">@selection.Game.Design.Genre</p>
+                <h2 id="selected-demo">@selection.Game.Design.Title</h2>
+                <p>@selection.Game.Design.Pitch</p>
+                <div class="actions">
+                    <button class="action primary" @onclick="Play" disabled="@saving">
+                        <svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M3 1.7L14 8 3 14.3z" /></svg>
+                        Play demo
+                    </button>
+                    @if (hidden.Contains(selection.Game.GameId))
+                    {
+                        <a class="action secondary" href="/#trash">Open Trash</a>
+                    }
+                    else if (kept.TryGetValue(selection.Key, out var savedId))
+                    {
+                        <a class="action secondary" href="@($"/?version={Uri.EscapeDataString(savedId)}#game-details")">Open in Library</a>
+                    }
+                    else
+                    {
+                        <button class="action secondary" @onclick="Keep" disabled="@saving">@(saving ? "Testing…" : "Save to Library")</button>
+                    }
+                </div>
+                <p class="status" role="status">@message</p>
+                <details>
+                    <summary>How to play</summary>
+                    <p>@selection.Game.Controls</p>
+                    <p>Press P to pause. O opens Sound and M toggles mute. Use E for a shield when charged.</p>
+                </details>
+            </div>
+        </section>
+
+        <div class="chooser" role="group" aria-label="Choose a playable demo">
+            @foreach (var entry in DemoGames.All)
+            {
+                <button type="button" class="tile" disabled="@saving" aria-pressed="@(selection.Key == entry.Key ? "true" : "false")"
+                        @onclick="() => Select(entry)">
+                    <img alt="" width="1280" height="720" src="@Shot(entry)" />
+                    <span>@entry.Game.Design.Title</span>
+                </button>
+            }
+        </div>
+        <aside>
+            <strong>Keep a favorite</strong>
+            <p>Save a verified copy to upgrade, fix or export it. @(Repositories.Enabled ?
+                "Private GitHub sync is on. Saving also queues this game for sync." :
+                "Automatic GitHub sync is off in this workspace.")</p>
+        </aside>
+    </main>
+</div>
+
+@code {
+    private DemoGame selection = DemoGames.All[0];
+    private readonly CancellationTokenSource lifetime = new();
+    private readonly Dictionary<string, string> kept = [];
+    private HashSet<string> hidden = [];
+    private string? message;
+    private bool saving;
+    private static string Shot(DemoGame entry) => $"demos/{entry.Key}.webp";
+
+    protected override Task OnInitializedAsync() => ReadTargetsAsync();
+
+    private async Task ReadTargetsAsync()
+    {
+        var snapshot = await Studio.ReadAsync();
+        kept.Clear();
+        foreach (var demo in DemoGames.All)
+            if (demo.LibraryTarget(snapshot) is { } target) kept[demo.Key] = target;
+        hidden = snapshot.DeletedGameIds.ToHashSet();
+    }
+
+    private void Select(DemoGame entry)
+    {
+        if (saving) return;
+        selection = entry;
+        message = null;
+    }
+
+    private void Play()
+    {
+        if (saving) return;
+        try
+        {
+            Studio.PlayDemo(selection.Key);
+            message = "Opening in Godot. Close the window before launching another demo.";
+        }
+        catch (InvalidOperationException failure) { message = failure.Message; }
+        catch (Exception) { message = "Could not launch the demo. Check the Godot installation and the Studio terminal."; }
+    }
+
+    private async Task Keep()
+    {
+        if (saving) return;
+        saving = true;
+        message = "Checking the game and its bonus round in Godot.";
+        var token = lifetime.Token;
+        try
+        {
+            // A copy may already exist on a different Mac. Restore that history first.
+            if (Repositories.Enabled) await Repositories.OpenAsync(selection.Game.GameId, token);
+            await Studio.KeepDemoAsync(selection.Key, token);
+            await ReadTargetsAsync();
+            message = kept.GetValueOrDefault(selection.Key) == selection.VersionId
+                ? "Ready in the Library. Open the saved version to upgrade or export."
+                : "This demo has upgrades. Open the Library to play your saved version.";
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (RepositoryException failure) { message = failure.Message; }
+        catch (InvalidOperationException failure) { message = failure.Message; }
+        catch (Exception) { message = "Could not save this demo. Check GitHub access, Godot and available storage."; }
+        finally { saving = false; }
+    }
+
+    public void Dispose()
+    {
+        lifetime.Cancel();
+        lifetime.Dispose();
+    }
+}

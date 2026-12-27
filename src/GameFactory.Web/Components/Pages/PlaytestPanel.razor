@@ -1,0 +1,230 @@
+@using GameFactory.Repositories
+@using GameFactory.Core
+@using Microsoft.Extensions.DependencyInjection
+@inject IServiceProvider Services
+@inject IStudio Studio
+@implements IDisposable
+
+<section class="playtest-export" aria-labelledby="playtest-export-title">
+    <div class="export-heading">
+        <h3 id="playtest-export-title">Export a playtest build</h3>
+        <button type="button" class="recheck" disabled="@(Blocked || checking)" @onclick="RecheckAsync">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 5v6h-6M20 11a8 8 0 1 0-2 6" /></svg>
+            @(checking ? "Checking setup…" : "Recheck setup")
+        </button>
+    </div>
+    <p class="field-help">Build <strong>@Version.Name</strong> locally. Studio never uses store signing keys or submits your build.</p>
+    <p class="target-help"><strong>@GamePlatform.Label(Profile)</strong> · Recommended exports appear first. Other builds keep this version’s design.</p>
+
+    <div class="formats" aria-busy="@(active is not null ? "true" : "false")">
+        @foreach (var format in Formats.OrderByDescending(f => Primary(f.Platform)))
+        {
+            var platform = format.Platform;
+            var missing = Issue(platform) is not null;
+            var waiting = checking;
+            var building = active is not null && platform == target;
+            var description = $"playtest-{platform}-help";
+            var state = building ? "Building…" : waiting ? "Checking…" : missing ? "Setup needed" :
+                platform == PlaytestPlatform.MacOS ? "Universal" : "Tools ready";
+            <button type="button" class="format @(Primary(platform) ? "preferred" : "") @(building ? "building" : missing ? "missing" : "")"
+                    aria-label="@format.Label" aria-describedby="@(missing ? $"{description} playtest-setup" : description)"
+                    disabled="@(Blocked || waiting || missing)" @onclick="() => ExportAsync(format)">
+                <span class="format-top">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="@format.Icon" /></svg>
+                    <span class="state">@state</span>
+                </span>
+                <strong>@format.Label</strong>
+                <span class="description" id="@description">@format.Description</span>
+            </button>
+        }
+    </div>
+
+    <div id="playtest-setup" role="status" aria-atomic="true">
+        @if (checking)
+        {
+            <p class="field-help">Checking device and browser export tools…</p>
+        }
+        else if (diagnostics is not null)
+        {
+            var issues = Formats.Where(f => Issue(f.Platform) is not null).GroupBy(f => Issue(f.Platform)).ToList();
+            @if (issues.Count > 0)
+            {
+                <div class="setup-help">
+                    <h4>Finish setup</h4>
+                    @foreach (var group in issues)
+                    {
+                        <p><strong>@(string.Join(" · ", group.Select(f => f.ShortName)))</strong> @group.Key</p>
+                    }
+                    @if (Issue(PlaytestPlatform.Android) is not null || Issue(PlaytestPlatform.AndroidBundle) is not null)
+                    {
+                        <p class="field-help">For Android packages, open Tools → SDK Manager in Android Studio.</p>
+                    }
+                    <p class="field-help">Restart Studio if you changed an environment variable. Then select <strong>Recheck setup</strong>.</p>
+                </div>
+            }
+            else
+            {
+                <p class="ready">Mobile, browser and desktop tools found.</p>
+            }
+        }
+    </div>
+
+    <div class="export-status">
+        <div role="status" aria-atomic="true">
+            @if (active is { } request)
+            {
+                <p>@(request.IsCancellationRequested ? "Cancelling export…" : $"Verifying {Version.Name} and preparing {targetName}…")</p>
+            }
+            else if (path is not null)
+            {
+                <p><strong>@targetName saved</strong><code>@path</code></p>
+                @if (preview is not null)
+                {
+                    <a class="action primary" href="@preview" target="_blank" rel="noopener noreferrer">Play in browser ↗</a>
+                    <p class="field-help">Local preview. Keep Studio running and click inside the game for keyboard controls.</p>
+                }
+            }
+            else if (cancelled)
+            {
+                <p>Export cancelled.</p>
+            }
+        </div>
+        @if (active is { } exporting)
+        {
+            <button type="button" class="action secondary" @onclick="Cancel" disabled="@exporting.IsCancellationRequested">Cancel export</button>
+        }
+    </div>
+    @if (error is not null) { <p class="export-error" role="alert">@error</p> }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public GameVersion Version { get; set; } = default!;
+    [Parameter] public bool Busy { get; set; }
+
+    private sealed record Format(PlaytestPlatform Platform, string Label, string ShortName, string Description, string Icon);
+
+    private static readonly Format[] Formats =
+    [
+        new(PlaytestPlatform.Android, "Export Android APK", "Android APK",
+            "ARM64 phone build signed with a local debug key.",
+            "M7 3h10v18H7zM11 18h2M12 6v8m-3-3 3 3 3-3"),
+        new(PlaytestPlatform.AndroidBundle, "Export Android AAB", "Android AAB",
+            "Unsigned app bundle. Gradle downloads dependencies on the first build.",
+            "m3 7 9-5 9 5-9 5zM3 7v10l9 5 9-5V7M12 12v10M8 5l9 5"),
+        new(PlaytestPlatform.IPhone, "Export iOS Xcode project", "iOS Xcode project",
+            "Unzip the unsigned project on a Mac. Choose your signing team and iPhone in Xcode.",
+            "M7 2.5h10a2 2 0 0 1 2 2v15a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-15a2 2 0 0 1 2-2ZM10 5h4M10 19h4"),
+        new(PlaytestPlatform.MacOS, "Export macOS ZIP", "macOS ZIP",
+            "Mac app for Apple silicon and Intel with an ad hoc signature.",
+            "M3 4h18v13H3zM12 17v3M8 20h8M3 14h18"),
+        new(PlaytestPlatform.Web, "Export Web ZIP", "Web ZIP",
+            "Play locally in a WebGL 2 browser or serve the extracted files over HTTP.",
+            "M2 5h20v14H2zM2 9h20M5 7h1m2 0h1M10 12l4 2-4 2z"),
+        new(PlaytestPlatform.Windows, "Export Windows ZIP", "Windows ZIP",
+            "Windows x64. Keep Game.exe and Game.pck together. No Steam client needed.",
+            "M3 6l18-3v18L3 18zM3 12h18M11 5v14"),
+        new(PlaytestPlatform.Linux, "Export Linux ZIP", "Linux ZIP",
+            "Linux x64. Run Game.x86_64 beside Game.pck. No Steam client needed.",
+            "M3 4h18v16H3zM7 9l3 3-3 3M13 15h4")
+    ];
+
+    // Setup belongs to this machine. Share one probe across prerender, interactive
+    // startup and rapid version switches. A manual recheck bypasses the time limit.
+    private static readonly object CheckLock = new();
+    private static Task<Dictionary<PlaytestPlatform, string?>>? latestCheck;
+    private static DateTimeOffset checkedAt;
+
+    private Dictionary<PlaytestPlatform, string?>? diagnostics;
+    private CancellationTokenSource? active;
+    private PlaytestPlatform target;
+    private string? targetName, path, error, preview;
+    private string Profile => GamePlatform.Read(Version.Manifest);
+    private bool Primary(PlaytestPlatform platform) => Profile switch
+    {
+        GamePlatform.Web => platform == PlaytestPlatform.Web,
+        GamePlatform.Desktop => platform is PlaytestPlatform.Windows or PlaytestPlatform.Linux or PlaytestPlatform.MacOS,
+        _ => platform is PlaytestPlatform.Android or PlaytestPlatform.AndroidBundle or PlaytestPlatform.IPhone
+    };
+    private bool checking, cancelled, disposed;
+    private bool Blocked => disposed || Busy || active is not null;
+    private string? Issue(PlaytestPlatform platform) => diagnostics?.GetValueOrDefault(platform);
+
+    protected override Task OnInitializedAsync() => CheckAsync(false);
+    private Task RecheckAsync() => CheckAsync(true);
+
+    private static Task<Dictionary<PlaytestPlatform, string?>> GetSetupAsync(bool refresh)
+    {
+        lock (CheckLock)
+        {
+            if (latestCheck is not null && (!latestCheck.IsCompleted ||
+                (!refresh && DateTimeOffset.UtcNow - checkedAt < TimeSpan.FromMinutes(1))))
+                return latestCheck;
+
+            checkedAt = DateTimeOffset.UtcNow;
+            return latestCheck = Task.Run(() => new Dictionary<PlaytestPlatform, string?>
+            {
+                [PlaytestPlatform.MacOS] = PlaytestExporter.Missing(),
+                [PlaytestPlatform.Android] = Probe(false),
+                [PlaytestPlatform.AndroidBundle] = Probe(false, true),
+                [PlaytestPlatform.IPhone] = Probe(true),
+                [PlaytestPlatform.Web] = PortablePlaytestExporter.Missing("web"),
+                [PlaytestPlatform.Windows] = PortablePlaytestExporter.Missing("windows"),
+                [PlaytestPlatform.Linux] = PortablePlaytestExporter.Missing("linux")
+            });
+        }
+    }
+
+    private static string? Probe(bool ios, bool bundle = false)
+    {
+        try { return MobilePlaytestExporter.Missing(ios, bundle); }
+        catch (Exception) { return "Studio could not check these tools. Check the SDK paths and try again."; }
+    }
+
+    private async Task CheckAsync(bool refresh)
+    {
+        if (checking || disposed || active is not null || (refresh && Busy)) return;
+        checking = true;
+        if (refresh) error = null;
+        try
+        {
+            var result = await GetSetupAsync(refresh);
+            if (!disposed) diagnostics = result;
+        }
+        finally { checking = false; }
+    }
+
+    private async Task ExportAsync(Format format)
+    {
+        if (Blocked || checking || Issue(format.Platform) is not null) return;
+        using var request = new CancellationTokenSource();
+        active = request;
+        target = format.Platform;
+        targetName = format.ShortName;
+        error = path = preview = null;
+        cancelled = false;
+        try
+        {
+            path = await Studio.ExportPlaytestAsync(Version.Id, request.Token, target);
+            if (!disposed && target == PlaytestPlatform.Web && Services.GetService<BrowserPreview>() is { } browser)
+            {
+                try { preview = await browser.OpenAsync(path, request.Token); }
+                catch (Exception e) when (e is not OperationCanceledException)
+                {
+                    error = "The ZIP is ready. Could not open a preview port. Extract it and serve index.html over local HTTP.";
+                }
+            }
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested) { cancelled = true; }
+        catch (RepositoryException failure) { error = failure.Message; }
+        catch (Exception) { error = "Could not export this version. Check Godot, the matching export template and free disk space."; }
+        finally { active = null; }
+    }
+
+    private void Cancel() => active?.Cancel();
+
+    public void Dispose()
+    {
+        disposed = true;
+        Cancel();
+    }
+}

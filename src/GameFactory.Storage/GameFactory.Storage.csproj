@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="LibraryExtensions.sql" />
+    <InternalsVisibleTo Include="GameFactory.Repositories" />
+    <ProjectReference Include="../GameFactory.Library/GameFactory.Library.csproj" />
+    <ProjectReference Include="../GameFactory.Core/GameFactory.Core.csproj" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.16" />
+  </ItemGroup>
+</Project>

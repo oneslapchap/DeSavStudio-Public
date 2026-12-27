@@ -1,0 +1,104 @@
+@using Microsoft.Extensions.DependencyInjection
+@inject IServiceProvider Services
+@implements IDisposable
+
+@if (media is not null)
+{
+    var status = media.Status;
+    var selected = status?.VersionId == Version.Id;
+    var running = status?.Running == true;
+    <section class="store-media" aria-labelledby="media-title">
+        <h3 id="media-title">Store screenshots and trailer</h3>
+        <p class="field-help">Record five screenshots and a 22-second gameplay clip with game audio for <strong>@Version.Name</strong>. Runs locally on your Mac only when you click. No AI calls or store submission.</p>
+        <p class="field-help">@(media.Connected
+            ? "Studio saves the files here and uploads them to this game’s private studio-media branch. Sync the game first."
+            : "GitHub sync is off. Studio will keep the files on this Mac until you choose to upload them.")</p>
+        <div class="media-actions">
+            @if (running && selected)
+            {
+                <button type="button" class="action secondary" @onclick="() => media.Cancel(Version.Id)">Stop media job</button>
+            }
+            else
+            {
+                <button type="button" class="action secondary" disabled="@(Busy || running)" @onclick="() => Run(false)">Generate store media</button>
+                @if (saved is { GitHub: null } && media.Connected)
+                {
+                    <button type="button" class="action secondary" disabled="@(Busy || running)" @onclick="() => Run(true)">Retry media upload</button>
+                }
+            }
+        </div>
+        <div aria-live="polite">
+            @if (selected && status is not null)
+            {
+                <p class="@(status.Problem ? "media-error" : "field-help")">@status.Message</p>
+            }
+            else if (running) { <p class="field-help">Another version is recording or uploading.</p> }
+        </div>
+        @if (saved is not null)
+        {
+            <div class="media-result">
+                <strong>Latest set · @saved.Created.ToLocalTime().ToString("d MMM yyyy · HH:mm")</strong>
+                @if (saved.GitHub is { } remote)
+                {
+                    <a href="@remote.Url" target="_blank" rel="noopener noreferrer">View media on GitHub ↗</a>
+                }
+                <span>Review these in-engine drafts against a device build before using them in a listing.</span>
+                <code>@saved.Directory</code>
+                @if (OperatingSystem.IsMacOS())
+                {
+                    <button type="button" class="action secondary" @onclick="Reveal">Show in Finder</button>
+                }
+            </div>
+        }
+        @if (revealError) { <p role="alert">Could not open the folder. Use the local path above.</p> }
+    </section>
+}
+
+@code {
+    [Parameter, EditorRequired] public GameVersion Version { get; set; } = default!;
+    [Parameter] public bool Busy { get; set; }
+    private StoreMedia? media;
+    private SavedMedia? saved;
+    private bool revealError, disposed;
+
+    protected override void OnInitialized()
+    {
+        media = Services.GetService<StoreMedia>();
+        if (media is not null) media.Changed += Changed;
+    }
+    protected override void OnParametersSet() => saved = media?.Last(Version);
+
+    private void Changed()
+    {
+        if (disposed) return;
+        _ = InvokeAsync(() =>
+        {
+            if (disposed) return;
+            if (media?.Status is { Running: false }) saved = media.Last(Version);
+            StateHasChanged();
+        });
+    }
+
+    private Task Run(bool retry) => Busy || media is null ? Task.CompletedTask : media.RunAsync(Version, retry);
+
+    private void Reveal()
+    {
+        revealError = true;
+        if (!OperatingSystem.IsMacOS() || media?.Last(Version) is not { } latest) return;
+        try
+        {
+            var start = new System.Diagnostics.ProcessStartInfo("/usr/bin/open") { UseShellExecute = false };
+            start.Environment.Clear();
+            start.ArgumentList.Add(latest.Directory);
+            using var process = System.Diagnostics.Process.Start(start);
+            revealError = process is null;
+        }
+        catch (System.ComponentModel.Win32Exception) { }
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        if (media is not null) media.Changed -= Changed;
+    }
+}

@@ -1,0 +1,253 @@
+@using GameFactory.Repositories
+@using Microsoft.Extensions.DependencyInjection
+@inject IServiceProvider Services
+@implements IAsyncDisposable
+
+@if (repositories is not null)
+{
+    <section class="panel repository @(GameId is null ? "repository-import" : "")" aria-labelledby="@Heading">
+        @if (GameId is null)
+        {
+            <h3 id="@Heading">Import a game from GitHub</h3>
+            <p class="field-help">Restore a private DeSav game on this computer. Existing local versions stay in the Library.
+                Check your account with <code>gh auth status</code> in Terminal.</p>
+            <form @onsubmit="ImportAsync" @onsubmit:preventDefault>
+                <label for="repository-url">GitHub repository URL</label>
+                <input id="repository-url" type="url" required maxlength="200" autocomplete="off" spellcheck="false"
+                       placeholder="https://github.com/owner/DeSavGame-Example" @bind="inputUrl" disabled="@Blocked" />
+                <button type="submit" class="action secondary" disabled="@Blocked">Import from GitHub</button>
+            </form>
+        }
+        else
+        {
+            var reviewedCommit = status?.NeedsReview == true ? status.LatestCommit : null;
+            <div class="repository-heading">
+                <h3 id="@Heading">GitHub repository</h3>
+                <span class="sync-state" role="status">@(readError is not null ? "Status unavailable" : status?.State ?? "Local only")</span>
+            </div>
+            @if (RepositoryUrl is { } url)
+            {
+                <a class="repository-link" href="@url" target="_blank" rel="noopener noreferrer">@(url["https://github.com/".Length..])</a>
+            }
+            <dl class="repository-data">
+                <div>
+                    <dt>Latest commit</dt>
+                    <dd>
+                        @if (status?.LatestCommit is { Length: > 0 } sha && sha.All(char.IsAsciiHexDigit) && RepositoryUrl is { } link)
+                        {
+                            <a href="@($"{link}/commit/{sha}")" title="@sha" target="_blank" rel="noopener noreferrer"><code>@(sha[..Math.Min(10, sha.Length)])</code></a>
+                        }
+                        else
+                        {
+                            <code>@(status?.LatestCommit ?? "—")</code>
+                        }
+                    </dd>
+                </div>
+                <div><dt>Branch</dt><dd><code>@(status?.Branch ?? "—")</code></dd></div>
+                <div><dt>Repository size</dt><dd>@(status?.SizeKiB is > 0 ? $"{status.SizeKiB:N0} KiB" : "Unavailable")</dd></div>
+                <div title="Most recent confirmed push here or reported by GitHub for this repository. Times are local."><dt>Last successful push</dt><dd>@(status?.LastPush?.ToLocalTime().ToString("dd MMM yyyy, HH:mm") ?? "—")</dd></div>
+            </dl>
+            @if (status?.NeedsReview == true)
+            {
+                <p class="feedback" role="alert">
+                    <strong>This computer and GitHub have different versions.</strong>
+                    Studio kept both histories and paused automatic pushes.
+                    Compare them in <a href="#versions-title">Saved versions</a>.
+                    Choose <strong>Sync now</strong> after review to add any unpublished versions to GitHub.
+                </p>
+            }
+            @if (!repositories.Enabled)
+            {
+                <p class="field-help">Automatic sync is off. Set <code>DESAV_GAME_REPOS=1</code> and restart Studio to enable it.</p>
+            }
+            else if (status?.NeedsReview != true)
+            {
+                <p class="field-help">Sync checks all saved versions of this game and pushes verified changes to its private repository.</p>
+            }
+            <div class="button-row">
+                <button type="button" class="action secondary" disabled="@(Blocked || !repositories.Enabled || readError is not null)"
+                        @onclick="() => SyncAsync(reviewedCommit)">Sync now</button>
+                <button type="button" class="action secondary" disabled="@(Blocked || !CanRestore)"
+                        @onclick="RestoreSelectedAsync">Restore from GitHub</button>
+            </div>
+            @if (RepositoryUrl is not null)
+            {
+                <p class="field-help">Restore adds missing versions and keeps local work.</p>
+            }
+            else if (CanRestore)
+            {
+                <p class="field-help">Restore looks for a private copy of this game on GitHub. It keeps local work and never creates a repository.</p>
+            }
+        }
+        @if (progress is not null)
+        {
+            <p class="feedback" role="status">@progress</p>
+        }
+        @if ((actionError ?? readError ?? status?.Error) is { Length: > 0 } error)
+        {
+            <p class="feedback" role="alert">@error</p>
+        }
+        else if (restored)
+        {
+            <p class="feedback" role="status">Game restored. <a href="#library">View Library</a></p>
+        }
+    </section>
+}
+
+@code {
+    [Parameter] public string? GameId { get; set; }
+    [Parameter] public bool Busy { get; set; }
+    [Parameter] public EventCallback<string> OnRestored { get; set; }
+
+    private readonly CancellationTokenSource lifetime = new();
+    private Task? polling;
+    private IGameRepositories? repositories;
+    private RepositoryStatus? status;
+    private string? readError;
+    private string? actionError;
+    private string? progress;
+    private string inputUrl = "";
+    private bool restored;
+    private bool Blocked => Busy || progress is not null;
+    private string Heading => GameId is null ? "repository-import-title" : "repository-title";
+    private string? RepositoryUrl => ValidUrl(status?.Url) ? status!.Url : null;
+    private bool CanRestore => readError is null && GameId is not null &&
+        (RepositoryUrl is not null || repositories?.Enabled == true &&
+            status?.RepositoryId is null && status?.LatestCommit is null);
+
+    // Never render arbitrary links or credentials from stored metadata.
+    private static bool ValidUrl(string? url) => url is { Length: <= 200 } &&
+        System.Text.RegularExpressions.Regex.IsMatch(url, @"\Ahttps://github\.com/[a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+\z");
+
+    protected override async Task OnInitializedAsync()
+    {
+        repositories = Services.GetService<IGameRepositories>();
+        if (GameId is not null && repositories is not null) await ReadStatusAsync();
+    }
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender && GameId is not null && repositories is not null)
+            polling = PollAsync(lifetime.Token);
+    }
+
+    private async Task ReadStatusAsync()
+    {
+        try
+        {
+            status = await repositories!.StatusAsync(GameId!);
+            readError = status?.Url is not null && RepositoryUrl is null ? "Invalid GitHub repository link." : null;
+        }
+        catch (Exception)
+        {
+            readError = "Could not read the repository status. Retrying…";
+        }
+    }
+
+    private async Task PollAsync(CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(3));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(ct))
+            {
+                await InvokeAsync(async () =>
+                {
+                    if (ct.IsCancellationRequested || progress is not null) return;
+                    var previous = (status, readError);
+                    await ReadStatusAsync();
+                    if (status != previous.status) actionError = null;
+                    if (!ct.IsCancellationRequested && status?.NeedsReview == true &&
+                        previous.status?.LatestCommit != status.LatestCommit)
+                        await OnRestored.InvokeAsync(GameId!);
+                    if (!ct.IsCancellationRequested && previous != (status, readError)) StateHasChanged();
+                });
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+    }
+
+    private Task SyncAsync(string? reviewedCommit)
+    {
+        if (repositories?.Enabled != true || GameId is null || readError is not null) return Task.CompletedTask;
+        return RunAsync("Verifying and syncing versions…", async ct =>
+        {
+            if (reviewedCommit is null) await repositories.SyncAsync(GameId, ct);
+            else await repositories.SyncReviewedAsync(GameId, reviewedCommit, ct);
+            await ReadStatusAsync();
+            if (reviewedCommit is not null && status?.NeedsReview == true && status.LatestCommit != reviewedCommit)
+                actionError = "GitHub received newer versions. Review them before syncing again.";
+            if (status?.NeedsReview == true && !ct.IsCancellationRequested) await OnRestored.InvokeAsync(GameId);
+        });
+    }
+
+    private Task ImportAsync() => RestoreAsync(inputUrl.Trim().TrimEnd('/'));
+    private Task RestoreSelectedAsync()
+    {
+        if (!CanRestore || GameId is not { } id) return Task.CompletedTask;
+        if (RepositoryUrl is { } url) return RestoreAsync(url);
+
+        // A second Mac may have only the local starter or a pending name.
+        // Refresh the catalog on this explicit action, then open by game ID.
+        return RunAsync("Looking for this game on GitHub…", async ct =>
+        {
+            var games = await repositories!.DiscoverAsync(ct);
+            if (!games.Any(game => game.GameId == id))
+            {
+                actionError = "Could not identify one private repository for this game. If you have its URL, use Import a game from GitHub in Settings.";
+                return;
+            }
+            await repositories.OpenAsync(id, ct);
+            if (ct.IsCancellationRequested) return;
+            await ReadStatusAsync();
+            if (RepositoryUrl is null)
+            {
+                actionError = "Could not verify the repository. Your local versions are still available.";
+                return;
+            }
+            await OnRestored.InvokeAsync(id);
+            restored = true;
+        });
+    }
+
+    private Task RestoreAsync(string url) => RunAsync("Checking and restoring versions…", async ct =>
+    {
+        if (!ValidUrl(url))
+        {
+            actionError = "Use an HTTPS GitHub repository URL without credentials or query parameters.";
+            return;
+        }
+        var gameId = await repositories!.RestoreAsync(url, ct);
+        if (ct.IsCancellationRequested) return;
+        await OnRestored.InvokeAsync(gameId);
+        inputUrl = "";
+        restored = true;
+    });
+
+    private async Task RunAsync(string activity, Func<CancellationToken, Task> action)
+    {
+        if (Blocked || lifetime.IsCancellationRequested) return;
+        progress = activity;
+        restored = false;
+        actionError = null;
+        try
+        {
+            await action(lifetime.Token);
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (RepositoryException error) { actionError = error.Message; }
+        catch (Exception) { actionError = "GitHub operation failed. Check gh auth status and try again."; }
+        finally
+        {
+            if (GameId is not null && !lifetime.IsCancellationRequested) await ReadStatusAsync();
+            progress = null;
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        lifetime.Cancel();
+        if (polling is not null) await polling;
+        lifetime.Dispose();
+    }
+}

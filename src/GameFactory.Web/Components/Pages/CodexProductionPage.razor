@@ -1,0 +1,1528 @@
+@page "/codex-production"
+@using GameFactory.Core
+@using GameFactory.Production
+@using GameFactory.Repositories
+@inject IServiceProvider Services
+@using GameFactory.Subscription
+@using GameFactory.Web
+@inject CodexProduction Production
+@inject IStudio Studio
+@implements IAsyncDisposable
+
+<PageTitle>Codex production · DeSav Studio</PageTitle>
+<div class="studio-shell">
+    <header class="studio-top">
+        <a class="wordmark" href="/">DeSav Studio</a>
+        <nav class="studio-nav" aria-label="Studio"><a href="/">Library</a><a href="/demos">3D demos</a><a href="/production">Local production</a></nav>
+        <span class="local-status">Ads OFF</span>
+    </header>
+    <main class="studio-content">
+        <div class="section-header"><div><h1>@(Fixing ? "Fix a bug" : Upgrading ? "Upgrade game" : "Codex production")</h1><p>@(Fixing ? "Review the report and candidate settings. Only an approved request uses your ChatGPT allowance." : Upgrading ? "Local upgrades are free. Only an approved Codex batch uses your ChatGPT allowance." : "Uses your signed-in ChatGPT allowance. Additional paid API budget €0.")</p></div></div>
+        <div class="detail-grid">
+            <section class="panel" aria-labelledby="codex-settings">
+                <h2 id="codex-settings">Batch settings</h2>
+                <form @onsubmit="Preview" @onsubmit:preventDefault>
+                    <label for="codex-mode">Create</label>
+                    <select id="codex-mode" @bind="mode" @bind:after="ModeChanged" disabled="@(busy || Fixing)">
+                        <option value="original">New game</option>
+                        <option value="variant">Variant of an existing game</option>
+                        <option value="upgrade">Upgrade a saved version</option>
+                    </select>
+                    <label class="check-row" for="codex-mature">
+                        <input id="codex-mature" type="checkbox" @bind="allowMature" @bind:after="SettingsChanged" disabled="@(busy || BatchIsRunning)" />
+                        Allow violence and mature themes for this request
+                    </label>
+                    <p class="field-help">@(allowMature ? "Opt-in applies only to this batch or local upgrade. The runtime supports stylized combat." :
+                        "Family-friendly by default. No fighting, blood, explicit scenes or frightening themes.")</p>
+                    @if (NewGame)
+                    {
+                        <label for="codex-platform">Target platform</label>
+                        <select id="codex-platform" @bind="platform" @bind:after="SettingsChanged" disabled="@(busy || BatchIsRunning)" aria-describedby="codex-platform-help">
+                            <option value="mobile">Mobile · Android and iOS</option>
+                            <option value="web">Web browser</option>
+                            <option value="desktop">Desktop / Steam</option>
+                        </select>
+                        <p id="codex-platform-help" class="field-help">@GamePlatform.Description(platform)</p>
+                        <fieldset class="game-view" disabled="@busy">
+                            <legend>Game view</legend>
+                            <label><input id="codex-2d" name="dimension" type="radio" value="2d" checked="@(dimension == "2d")" @onchange="ChooseDimension" /> <strong>2D</strong> Illustrated</label>
+                            <label><input id="codex-3d" name="dimension" type="radio" value="3d" checked="@(dimension == "3d")" @onchange="ChooseDimension" /> <strong>3D</strong> · Perspective or tabletop</label>
+                        </fieldset>
+                        @if (dimension == "3d")
+                        {
+                            <p class="field-help">@(BlenderAssets.Executable is null
+                                ? "Using bundled 3D models. Run sh scripts/setup-mac.sh --blender for custom hero meshes."
+                                : "Blender is available. Supported 3D heroes get a custom mesh during generation.")</p>
+                        }
+                        @GraphicsControls
+                        @DevelopmentControls
+                        @ComplexityControls
+                    }
+                    else if (Upgrading)
+                    {
+                        <label for="codex-source">@(Fixing ? "Version with the bug" : "Version to upgrade")</label>
+                        <select id="codex-source" @bind="sourceId" @bind:after="SourceChanged" disabled="@(busy || Fixing)" required>
+                            <option value="">Select a saved version</option>
+                            @foreach (var version in sources)
+                            {
+                                <option value="@version.Id">@GameUpgrade.Title(version) · @version.Name · @version.Created.ToLocalTime().ToString("dd MMM HH:mm:ss")</option>
+                            }
+                        </select>
+                        @if (Source is { } source)
+                        {
+                            <div class="upgrade-summary">
+                                <h3>@GameUpgrade.Title(source)</h3>
+                                <p>@GamePlatform.Label(GamePlatform.Read(source.Manifest)) · Upgrades keep this target.</p>
+                                @if (repositoryNotice is not null)
+                                {
+                                    <p role="status">@repositoryNotice</p>
+                                    @if (newerVersion is not null)
+                                    {
+                                        <button type="button" class="action secondary" disabled="@busy" @onclick="UseLatest">Use latest version</button>
+                                    }
+                                }
+                                @if (Fixing)
+                                {
+                                    @if (Report is { } report)
+                                    {
+                                        <p><strong>Observed</strong> · @report.Actual</p>
+                                        <p><strong>Expected</strong> · @report.Expected</p>
+                                        @if (report.Steps.Length > 0) { <p><strong>Steps</strong> · @report.Steps</p> }
+                                        <p>Fix only this problem. Keep the same seed so you can repeat the test. The replay stays on this computer.</p>
+                                    }
+                                    else
+                                    {
+                                        <p role="status">This report is closed or waiting for a retest. <a href="/">Return to the Library</a></p>
+                                    }
+                                }
+                                else
+                                {
+                                <p>Select areas to refine together in one upgrade. Earlier versions and reviews stay available.</p>
+                                @if (PrototypeGame.IsId(source.GameId))
+                                {
+                                    var game = PrototypeGame.Read(source.Manifest);
+                                    <p>@game.Design.Genre · @game.View · @(game.Edition == 0 ? "Playable tech demo" : $"Polish {game.Edition}")</p>
+                                    <p>@game.Design.Pitch</p>
+                                    <label class="check-row" for="codex-lock-feel">
+                                        <input id="codex-lock-feel" type="checkbox" @bind="keepFeel" @bind:after="SettingsChanged" disabled="@(busy || BatchIsRunning)" />
+                                        Keep gameplay feel
+                                    </label>
+                                    <p class="field-help">Keep pace, twist, physics, surface, power and active rules. The target stays at @game.Design.Target@(game.CourseNoun is null ? "." : " unless you add a new course.")</p>
+                                    <label class="check-row" for="codex-lock-look">
+                                        <input id="codex-lock-look" type="checkbox" @bind="keepLook" @bind:after="SettingsChanged" disabled="@(busy || BatchIsRunning)" />
+                                        Keep visual direction
+                                    </label>
+                                    <p class="field-help">Keep the art style, weather and accent color. Both choices apply to local and Codex upgrades.</p>
+                                    @if (game.CourseNoun is { } noun && game.Courses.Count < PrototypeGame.MaxPreviousCourses)
+                                    {
+                                        <label class="check-row" for="codex-course">
+                                            <input id="codex-course" type="checkbox" @bind="addCourse" @bind:after="SettingsChanged" disabled="@(busy || BatchIsRunning)" />
+                                            Add a new @noun
+                                        </label>
+                                        <p class="field-help">Open on a new layout with different conditions. Keep earlier layouts playable. Works with local and Codex upgrades.</p>
+                                    }
+                                }
+                                @GraphicsControls
+                                @DevelopmentControls
+                                @ComplexityControls
+                                @OfferControls
+                                }
+                            </div>
+                        }
+                        else
+                        {
+                            <p role="status">Choose an available version from the Library to continue.</p>
+                        }
+                        <h3 class="subheading">@(Fixing ? "Prepare a fix with Codex" : "Upgrade design and model")</h3>
+                        @if (!Fixing)
+                        {
+                            <p class="field-help">Leave the brief empty for a general polish pass.</p>
+                        }
+                    }
+                    else
+                    {
+                        <label for="codex-first">@(GameCount == 1 ? "Game to vary" : "First game")</label>
+                        <select id="codex-first" @bind="first" @bind:after="SettingsChanged">
+                            <option value="lantern-orchard">Lantern Orchard</option>
+                            <option value="clockwork-rain">Clockwork Rain</option>
+                            <option value="lantern-relay">Lantern Relay</option>
+                            <option value="tidal-post">Tidal Post</option>
+                        </select>
+                    }
+                    <label for="codex-model">Codex model</label>
+                    <select id="codex-model" @bind="model" @bind:after="ModelChanged" required disabled="@(busy || models.Count == 0)">
+                        <option value="">Select a model</option>
+                        @foreach (var choice in models)
+                        {
+                            <option value="@choice.Id">@(string.IsNullOrWhiteSpace(choice.Name) || choice.Name == choice.Id ? choice.Id : $"{choice.Name} ({choice.Id})")</option>
+                        }
+                    </select>
+                    @if (models.Count == 0)
+                    {
+                        <p class="field-help">No Codex models found. Check the studio terminal and the CLI installation. Set DESAV_CODEX to the absolute executable path if needed, then restart the studio.</p>
+                    }
+                    else if (SelectedModel is { ReasoningLevels.Count: > 0 } selected)
+                    {
+                        var preferred = selected.ReasoningLevels.FirstOrDefault(level => level.Effort == selected.DefaultEffort);
+                        var current = selected.ReasoningLevels.FirstOrDefault(level => level.Effort == effort);
+                        <label for="codex-effort">Reasoning effort</label>
+                        <select id="codex-effort" @bind="effort" @bind:after="SettingsChanged" disabled="@busy" aria-describedby="codex-effort-help">
+                            <option value="">@(preferred is null ? "Model default" : $"Model default ({preferred.Label})")</option>
+                            @foreach (var level in selected.ReasoningLevels)
+                            {
+                                <option value="@level.Effort">@level.Label</option>
+                            }
+                        </select>
+                        <p id="codex-effort-help" class="field-help">
+                            @if (current is { Description.Length: > 0 }) { <span>@current.Description</span> }
+                            Applies to this batch, including repairs. Higher effort can use more time and subscription allowance.
+                        </p>
+                    }
+                    else if (SelectedModel is not null)
+                    {
+                        <p class="field-help">This model uses its default reasoning effort.</p>
+                    }
+                    @if (Upgrading && !Fixing)
+                    {
+                        @DirectionInput
+                        @if (Source is not null && !Extended && !splitDevelopment || localBuild is not null)
+                        {
+                            @LocalUpgradeControls
+                        }
+                    }
+                    else if (!Fixing)
+                    {
+                    <label for="codex-idea">Design brief (optional)</label>
+                    <textarea id="codex-idea" @bind="idea" @bind:event="oninput" @bind:after="SettingsChanged" maxlength="1100" rows="2" placeholder="Leave blank to let the studio choose." aria-describedby="codex-idea-help"></textarea>
+                    @if (NewGame)
+                    {
+                        <p class="field-help" id="codex-idea-help">Leave blank for a fresh brainstorm, or describe a setting, a signature moment or a favorite genre. Each game starts with a short playable scene.</p>
+                    }
+                    else
+                    {
+                        <p class="field-help" id="codex-idea-help">Preview approval picks an idea for each game for free. Type here only if you have something in mind.</p>
+                    }
+                    }
+                    @if (!Upgrading)
+                    {
+                        @OfferControls
+                        @if (!Extended)
+                        {
+                            <label for="codex-jobs">Number of games</label>
+                            <input id="codex-jobs" type="number" min="1" max="4" @bind="jobs" @bind:event="oninput" @bind:after="ScopeChanged" disabled="@busy" required />
+                        }
+                    }
+                    @if (CanPolishSeries && !Extended)
+                    {
+                        <label class="check-row" for="codex-series">
+                            <input type="checkbox" id="codex-series" @bind="continuePolishing" @bind:after="ScopeChanged" disabled="@(busy || BatchIsRunning)" />
+                            @(Upgrading ? "Deep upgrade · three reviewed passes" : "Continue with two more polish passes")
+                        </label>
+                        <p class="field-help">Studio tests and saves each pass before Codex reviews it. Approval covers three planned CLI runs.</p>
+                    }
+                    @if (!NewGame && !Upgrading)
+                    {
+                        <label for="codex-runs">Generation budget in CLI runs, including repairs</label>
+                        <input id="codex-runs" type="number" min="@MinimumRuns" max="@MaximumRuns" @bind="requests" @bind:event="oninput" @bind:after="BudgetChanged" aria-describedby="codex-budget-help" disabled="@busy" required />
+                        <div id="codex-budget-help">
+                            <p class="field-help" role="status">
+                                @if (int.TryParse(requests, out var limit) && limit >= MinimumRuns && limit <= MaximumRuns)
+                                {
+                                    <strong>@BudgetSummary(MinimumRuns, limit)</strong>
+                                }
+                                else
+                                {
+                                    <span>Choose @MinimumRuns–@MaximumRuns CLI runs in total.</span>
+                                }
+                            </p>
+                            @if (limit == MinimumRuns)
+                            {
+                                <p role="alert"><strong>No automatic CLI repairs.</strong> If a safe local fix cannot resolve a rejection, the batch may stop.</p>
+                            }
+                            <p class="field-help">The whole batch shares the repair allowance. Extra calls run only after confirmed rejections. Safe local fixes use no CLI runs. Only verified versions are saved.</p>
+                        </div>
+                        @if (customBudget is not null)
+                        {
+                            <button class="action secondary" type="button" disabled="@busy" @onclick="RestoreBudget">Restore 3 automatic repairs</button>
+                        }
+                    }
+                    @if (!Extended)
+                    {
+                    <label for="codex-time">Maximum batch time in minutes</label>
+                    <input id="codex-time" type="number" min="2" max="@SubscriptionAdapter.MaximumBatchMinutes" @bind="minutes" @bind:event="oninput" @bind:after="DeadlineChanged" required />
+                    <div class="time-options" role="group" aria-label="Batch time presets">
+                        @foreach (var (amount, label) in TimeOptions)
+                        {
+                            <button type="button" aria-pressed="@(minutes == amount ? "true" : "false")" disabled="@busy" @onclick="() => SetMinutes(amount)">@label</button>
+                        }
+                    </div>
+                    @if (NewGame || (Upgrading && !Fixing))
+                    {
+                        <div class="deadline-suggestion">
+                            <button type="button" class="action secondary" disabled="@(busy || BatchIsRunning)"
+                                    @onclick="() => SetMinutes(SuggestedMinutes.ToString())">Use suggested deadline</button>
+                            <span>@SuggestedMinutes min · @GameCount @(GameCount == 1 ? "game" : "games")</span>
+                        </div>
+                    }
+                    <p class="field-help">The deadline covers generation, repairs and local checks. For timed development, allow time for the first build as well. Keep the Mac awake while Studio works.</p>
+                    }
+                    <button class="action secondary" type="submit" disabled="@(busy || models.Count == 0 || (Upgrading && Source is null) || (Fixing && Report is null))">Preview approval</button>
+                    <div role="status">@previewFeedback</div>
+                </form>
+            </section>
+            <div class="detail-column">
+                <section class="panel" aria-labelledby="codex-approval">
+                    <h2 id="codex-approval" tabindex="-1" @ref="approvalHeading">Batch approval</h2>
+                    <p id="codex-approval-help" role="status">@(BatchIsRunning ? StopBeforeApproval : approvalFeedback)</p>
+                    @if (plan is { } preview)
+                    {
+                        var series = preview.Jobs.Any(job => job.PreviousPass is not null);
+                        <p><strong>@GamePlatform.Label(preview.Platform)</strong> · @GamePlatform.Description(preview.Platform)</p>
+                        @if (preview.Development is { } development)
+                        {
+                            <p><strong>@(preview.Allocation?.Total is > 0 and var totalTime ? totalTime : preview.Minutes) minutes of development</strong> · @preview.Model</p>
+                            @if (preview.Allocation?.Total > 0)
+                            {
+                                <ul>
+                                    @foreach (var area in development)
+                                    {
+                                        <li>@area.Name · @area.Minutes minutes</li>
+                                    }
+                                </ul>
+                            }
+                            @if (preview.DevelopFromSource && development.All(p => p.Template == null))
+                            {
+                                <p>These improvements run locally. No subscription generation request is sent.</p>
+                            }
+                            else
+                            {
+                                <p>Studio uses your signed-in subscription to develop one playable @(NewGame ? "prototype" : "upgrade").</p>
+                            }
+                            <p>Each improvement builds on the last verified draft. Stop saves the latest verified work.</p>
+                            @if (preview.Allocation?.ContentTarget is int target) { <p>Content goal · @target total playable levels, courses or rounds.</p> }
+                            @foreach (var pass in development)
+                            {
+                                @if (pass.Template is { } template)
+                                {
+                                    <details><summary>@pass.Name · approved prompt</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">@template.Prompt</pre></details>
+                                }
+                                else { <p>@pass.Name · local · @pass.Brief</p> }
+                            }
+                        }
+                        else
+                        {
+                            <p>@preview.Model · @(series ? "1 game · 3 passes" : preview.Jobs.Count == 1 ? "1 game" : $"{preview.Jobs.Count} games") · @preview.Minutes minute cutoff</p>
+                            @if (!NewGame && !Upgrading) { <p><strong>@BudgetSummary(preview.Jobs.Count, preview.RequestLimit)</strong></p> }
+                        }
+                        @if (preview.Locks != default)
+                        {
+                            <p><strong>Locked for this upgrade</strong> · @preview.Locks.Instruction</p>
+                        }
+                        <p><strong>Reasoning effort</strong> · @(preview.Effort is null ? "Model default" : $"--effort {preview.Effort}")</p>
+                        <div class="usage-estimate">
+                            @if (preview.Jobs[0].UsesComplexity)
+                            {
+                                var level = preview.Jobs[0].Complexity;
+                                <strong>Complexity @level/5 · @GameComplexity.Label(level)</strong>
+                            }
+                            @if (preview.Development is null)
+                            {
+                            <p><strong>Estimated time</strong> · @BatchEstimate.Range for @preview.Jobs.Count planned @(preview.Jobs.Count == 1 ? "call" : "calls") and initial checks@(preview.ResearchMinutes > 0 ? $", plus about {preview.ResearchMinutes} minutes of playtesting per action prototype." : ".")</p>
+                            @foreach (var (format, estimate) in estimates)
+                            {
+                                @if (estimate.Calibrated)
+                                {
+                                    <p>Based on @estimate.Samples comparable saved passes (@format). Typical design step · @estimate.DesignSeconds seconds.</p>
+                                }
+                                else
+                                {
+                                    <p>Planning range · @estimate.Samples of 3 comparable saved passes for @format. Local estimates start at three.</p>
+                                }
+                            }
+                            @if (preview.Refine)
+                            {
+                                @if (preview.ResearchMinutes > 0)
+                                {
+                                    <p><strong>Development session</strong> · @preview.ResearchMinutes minutes per action prototype after the playable save. Studio keeps comparing layouts, controls and supported views until the session ends. Progress shows the trials, rendered frames and time remaining.</p>
+                                }
+                                else
+                                {
+                                    <p><strong>Extended local tuning</strong> · Studio will compare controls and supported 3D views within the shorter approved deadline.</p>
+                                }
+                            }
+                            @if (preview.Development is null) { <p>Optional repairs take extra time within the deadline.</p> }
+                            @if (TuningEstimate is { } extra)
+                            {
+                                <p><strong>Extra local time</strong> · @extra.Range based on at least @extra.Samples complete comparisons with the same interaction, view and platform.</p>
+                            }
+                            @if (BatchEstimate.High.TotalMinutes + (TuningEstimate?.High.TotalMinutes ?? 0) +
+                                preview.ResearchMinutes * preview.Jobs.Count(job => job.Format == "prototype" || Upgrading && job.PreviousPass is null) > preview.Minutes)
+                            {
+                                <p>Your deadline is shorter than the upper estimate. Work may stop before all games are saved.</p>
+                            }
+                            }
+                        </div>
+                        <p><strong>Audience</strong> · @(preview.AllowMature ? "Mature themes allowed for this request" : "Family-friendly")</p>
+                        <p><strong>Monetization</strong> · @(preview.Offer switch
+                            {
+                                GameOffers.Off when Upgrading && Source is { } current && GameOffers.Read(current.Manifest) != GameOffers.Off => "Remove in the new version",
+                                GameOffers.Off => "Off",
+                                GameOffers.Automatic => "Codex chooses the free test model and placement",
+                                GameOffers.Paid => "Paid download · store price set separately · no in-game offers",
+                                GameOffers.RemoveAds => "Free with ads · one-time Remove Ads and Restore purchases · simulated",
+                                _ => $"Free test only · {preview.Offer}"
+                            })</p>
+                        @if (preview.OfferBrief.Length > 0) { <p>@preview.OfferBrief</p> }
+                        <p><strong>Destination</strong> · @preview.Jobs[0].Initial.Destination</p>
+                        <p><strong>CLI executable</strong> · <code class="break-path">@preview.Jobs[0].Initial.Executable</code></p>
+                        <p>@preview.Jobs[0].Initial.Permissions @preview.Jobs[0].Initial.Usage</p>
+                        @if (preview.Jobs[0].Concept?.Directions?.CoursesToAdd is > 0 and var courses)
+                        {
+                            <p><strong>@(courses == 1 ? "Add one playable course." : $"Add {courses} playable courses.")</strong> Godot tests each new layout and the earlier ones before Studio saves the expansion.</p>
+                        }
+                        @if (preview.Jobs[0].Concept?.Directions?.Graphics == true)
+                        {
+                            <p><strong>Graphics pass.</strong> Update scene lighting, shading and contrast within the selected platform’s graphics budget.</p>
+                        }
+                        @if (preview.Jobs[0].Concept?.Directions?.VisualTarget is int visualTarget)
+                        {
+                            <p><strong>Graphics detail</strong> · @visualTarget of @PrototypeGame.MaxVisualDetail in the saved build.</p>
+                        }
+                        @if (preview.Jobs[0].Concept?.Directions?.DeepGraphics == true && Source is { } visualSource &&
+                            PrototypeGame.Read(visualSource.Manifest).HasPerspective)
+                        {
+                            <p>Each graphics pass renders the old and new builds in two views and checks that objective cues stay readable.</p>
+                        }
+                        @if (series)
+                        {
+                            <p><strong>One game, three saved versions.</strong> The first pass @(NewGame ? "builds a playable prototype" : "upgrades your selection"). @(preview.FocusedDemo ? "Both follow-ups refine the same encounter, controls and visual cues. Extra content belongs in an upgrade." : "Then Studio refines the feel and develops the content.") Each pass starts only after the previous one passes local checks and is saved.</p>
+                            <p>The follow-up templates below receive only the preceding version’s verified design settings. No notes, other games or files are added. Stop at any time and keep every completed version.</p>
+                        }
+                        else if (NewGame && preview.Development is null)
+                        {
+                            <p>Codex brainstorms and builds one playable prototype per game in the same call. Godot checks the result before saving. Upgrade a favorite later.</p>
+                        }
+                        else if (Fixing)
+                        {
+                            <p>One proposed correction. Replay the problem in the new version before marking it fixed. Engine code changes require developer review.</p>
+                        }
+                        else if (preview.Jobs[0].Format == "campaign")
+                        {
+                            <p>Extend to @preview.Jobs[0].TargetLevels levels. Keep the existing boards and verify each addition.</p>
+                        }
+                        else if (Upgrading && preview.Development is null)
+                        {
+                            <p>One polish pass on the selected version. Keep its controls and format. The verified result becomes the starting point for the next pass.</p>
+                        }
+                        @if (preview.RequestLimit > preview.Jobs.Count && !preview.DevelopFromSource)
+                        {
+                            <p>Automatic repair is available for the first build. A confirmed rejection during timed development leaves the last playable checkpoint available for the next pass.</p>
+                            <p>Repair prompts include one built-in hint for the failed check. Rejected text stays private.</p>
+                            <details>
+                                <summary>Allowed repair hints</summary>
+                                <ul>
+                                    @foreach (var hint in DesignHints.All)
+                                    {
+                                        <li>@hint</li>
+                                    }
+                                </ul>
+                            </details>
+                        }
+                        else if (!preview.DevelopFromSource)
+                        {
+                            <p>No extra model calls. A rejection may stop the batch.</p>
+                        }
+                        <p>Godot checks each candidate before Studio accepts it.</p>
+                        @if (preview.AllowsLocalRecovery)
+                        {
+                            <p>For an open brief, if all approved designs fail checks, Studio can finish this pass locally using the approved game type and test settings. Only a verified version is saved.</p>
+                        }
+                        @foreach (var job in preview.Jobs.Where(_ => !preview.DevelopFromSource))
+                        {
+                            @if (NewGame)
+                            {
+                                <p><strong>@job.Genre</strong> · @job.Presentation</p>
+                            }
+                            @if (preview.AutomaticIdeas)
+                            {
+                                <p><strong>Studio idea</strong> · @(job.Concept?.Theme ?? job.Idea)</p>
+                            }
+                            <details>
+                                <summary>@job.Label · seed @job.Seed · prompts</summary>
+                                <h3>@(job.PreviousPass is null ? "Initial request" : "Follow-up template")</h3><pre style="white-space:pre-wrap;overflow-wrap:anywhere">@job.Initial.Prompt</pre>
+                                @for (int i = 0; i < job.Repairs.Count; i++)
+                                {
+                                    <details>
+                                        <summary>Conditional repair @(i + 1)</summary>
+                                        <pre style="white-space:pre-wrap;overflow-wrap:anywhere">@job.Repairs[i].Prompt</pre>
+                                    </details>
+                                }
+                            </details>
+                        }
+                    }
+                    <button class="action primary" aria-describedby="codex-approval-help" @onclick="Start" disabled="@(busy || plan is null || BatchIsRunning)">Approve and start Codex batch</button>
+                </section>
+                <section class="panel" aria-labelledby="codex-status">
+                    <h2 id="codex-status" tabindex="-1" @ref="statusHeading">Batch status</h2>
+                    <div role="status">
+                        @if (status is not null) { <p>@status</p> }
+                        @if (!BatchIsRunning) { <p>No active batch.</p> }
+                    </div>
+                    @if (view?.Progress is { FinishedAt: null } progress && view.Queue is { } queue)
+                    {
+                        var complete = progress.Saved;
+                        var now = DateTimeOffset.UtcNow;
+                        @Meter(progress.Estimate(now), view.Message, true)
+                        @if (!string.IsNullOrWhiteSpace(progress.Recovery))
+                        {
+                            <p role="status"><strong>@(progress.DevelopmentDeadline is null ? "Automatic recovery" : "Development update")</strong> · @progress.Recovery</p>
+                        }
+                        <p class="field-help">
+                            @if (progress.DevelopmentDeadline is not null)
+                            {
+                                <span>@progress.DevelopmentEdits verified improvements in this build.</span>
+                            }
+                            else if (progress.Stage == BuildStage.Refining)
+                            {
+                                <span>The prototype is ready to play. Follow the local playtest phase, trial count and time estimate above.</span>
+                            }
+                            else if (progress.UsingAiEstimate(now))
+                            {
+                                <span>AI estimate for this design step · @progress.DesignPercent%. Testing and saving follow.</span>
+                            }
+                            else
+                            {
+                                <span>Local estimate from completed steps and elapsed time.</span>
+                            }
+                            Progress uses no extra Codex calls.
+                        </p>
+                        @if (progress.Changes is { Count: > 0 } edits)
+                        {
+                            <h4>Recent changes in this build</h4>
+                            @foreach (var edit in edits)
+                            {
+                                <details open="@(edit == edits[0])"><summary>@edit.Area</summary>
+                                    <ul>@foreach (var change in edit.Changes) { <li>@change</li> }</ul>
+                                </details>
+                            }
+                        }
+                        <dl class="storage-summary">
+                            @if (progress.DevelopmentDeadline is null)
+                            {
+                                <dt>Jobs completed</dt><dd>@complete / @queue.Jobs.Count</dd>
+                            }
+                            <dt>Elapsed</dt><dd id="codex-elapsed">@CodexBatchProgress.Duration(progress.Elapsed)</dd>
+                            @if (queue.Batch is { } limits)
+                            {
+                                var remaining = (progress.DevelopmentDeadline ?? limits.Deadline) - DateTimeOffset.UtcNow;
+                                <dt>Time remaining before cutoff</dt><dd>@CodexBatchProgress.Duration(remaining)</dd>
+                            }
+                        </dl>
+                        @if (progress.LatestCheckpoint is { } checkpoint)
+                        {
+                            <p><a href="@($"/?version={checkpoint}#game-details")">View saved version</a></p>
+                        }
+                        else if (progress.DevelopmentDeadline is null && view.Cap > 0) { <p>@view.Reserved / @view.Cap CLI runs reserved</p> }
+                        <ul>
+                            @foreach (var job in queue.Jobs.Where(_ => progress.DevelopmentDeadline is null))
+                            {
+                                <li>@(OriginalGame.IsId(job.GameId) || PrototypeGame.IsId(job.GameId) ? "New game" : job.GameId) · @(queue.Paused && job.Status == ProductionJobStatus.Running
+                                    ? "Interrupted" : job.Status.ToString()) · seed @job.Seed
+                                    @if (job.Status == ProductionJobStatus.Completed)
+                                    {
+                                        <a href="@($"/?version=codex-{job.Id}#game-details")">View saved version</a>
+                                    }
+                                </li>
+                            }
+                        </ul>
+                    }
+                    <div class="button-row">
+                        <button class="action secondary" @onclick="Refresh" disabled="@busy">Refresh</button>
+                        <button class="action secondary" @onclick="Stop" disabled="@(view?.CanStop != true)">Stop batch</button>
+                        <a href="/">Open library</a>
+                    </div>
+                </section>
+                @if (result?.Queue is { } finished)
+                {
+                    <section class="panel" role="status" aria-label="Batch result">
+                        @if (result.Progress is { Rejected: > 0 } partial)
+                        {
+                            <h3>@(partial.Saved > 0 ? "Partially saved" : "No versions saved")</h3>
+                            <p>@partial.Saved saved · @partial.Rejected rejected</p>
+                            <p>@result.Message</p>
+                            <p>@result.Reserved / @result.Cap CLI runs reserved</p>
+                        }
+                        else if (result.Progress?.Succeeded == true)
+                        {
+                            <h3>Saved to Library</h3>
+                            @Meter(100, result.Message == "Batch complete." ? "All games verified and saved." : result.Message, false)
+                        }
+                        else
+                        {
+                            <h3>Batch stopped</h3>
+                            <p>@result.Message</p>
+                            <p>@result.Reserved / @result.Cap CLI runs reserved</p>
+                        }
+                        @if (result.Progress?.Recovery is { } recovery && !string.IsNullOrWhiteSpace(recovery))
+                        {
+                            <p><strong>Automatic recovery</strong> · @recovery</p>
+                        }
+                        @if (result.Progress?.LatestCheckpoint is { } latestCheckpoint)
+                        {
+                            <p><a href="@($"/?version={latestCheckpoint}#game-details")">View saved version</a></p>
+                        }
+                        @if (result.Progress?.Summary is { Count: > 0 } summary)
+                        {
+                            <h4>What changed</h4>
+                            <ul>@foreach (var line in summary) { <li>@line</li> }</ul>
+                        }
+                        @foreach (var report in result.Progress?.Reports ?? [])
+                        {
+                            <section class="upgrade-summary">
+                                <h4>Local tuning results</h4>
+                                <p>@report.Summary</p>
+                                @if (report.Trials > 0)
+                                {
+                                    <p>@CodexBatchProgress.Duration(report.Elapsed) · @report.Trials.ToString("N0") simulated runs · @report.Settings.ToString("N0") control settings · @report.Frames.ToString("N0") rendered frames</p>
+                                }
+                                @if (report.VersionId is { } id && sources.FirstOrDefault(v => v.Id == id) is { } adjusted)
+                                {
+                                    <a class="action secondary" href="@($"/?version={id}#game-details")">Open refined demo</a>
+                                    @if (sources.FirstOrDefault(v => v.Id == adjusted.ParentId) is { } parentVersion)
+                                    {
+                                        <ul>@foreach (var change in UpgradeSummary.Describe(parentVersion, adjusted)) { <li>@change</li> }</ul>
+                                    }
+                                }
+                            </section>
+                        }
+                        @foreach (var job in finished.Jobs.Where(job => result.Progress?.LatestCheckpoint is null && job.Status == ProductionJobStatus.Completed))
+                        {
+                            var saved = sources.FirstOrDefault(version => version.Id == $"codex-{job.Id}");
+                            <p><a href="@($"/?version=codex-{job.Id}#game-details")">View saved version</a> · @(OriginalGame.IsId(job.GameId) || PrototypeGame.IsId(job.GameId) ? saved?.Name ?? "Game" : job.GameId) · seed @job.Seed</p>
+                            @if (saved is not null)
+                            {
+                                @if (saved.ParentId is { } parent && sources.FirstOrDefault(v => v.Id == parent) is { } before)
+                                {
+                                    var changes = UpgradeSummary.Describe(before, saved);
+                                    @if (changes.Count > 0)
+                                    {
+                                        <details class="changes">
+                                            <summary>What changed in @saved.Name</summary>
+                                            <ul>@foreach (var change in changes) { <li>@change</li> }</ul>
+                                        </details>
+                                    }
+                                }
+                                <p><strong>Monetization</strong> · @GameOffers.Summary(saved.Manifest)</p>
+                                @if (PrototypeGame.IsId(saved.GameId))
+                                {
+                                    <p><strong>Artwork</strong> · @PrototypeGame.Read(saved.Manifest).Artwork</p>
+                                }
+                            }
+                        }
+                        <button class="action secondary" @onclick="() => result = null">Dismiss result</button>
+                    </section>
+                }
+            </div>
+        </div>
+    </main>
+</div>
+
+@code {
+    [SupplyParameterFromQuery(Name = "upgrade")]
+    public string? RequestedUpgrade { get; set; }
+    [SupplyParameterFromQuery(Name = "bug")]
+    public string? RequestedBug { get; set; }
+    private string? loadedBug;
+    private IReadOnlyList<BugReport> reports = [];
+    private bool Fixing => RequestedBug is not null;
+    private BugReport? Report => reports.FirstOrDefault(b => b.Id == RequestedBug &&
+        b.SourceVersionId == sourceId && b.Status is "Open" or "Still happening");
+    private IReadOnlyList<GameVersion> sources = [];
+    private string? loadedUpgrade;
+    private string sourceId = "";
+    private GameVersion? Source => sources.FirstOrDefault(version => version.Id == sourceId);
+    private bool Upgrading => mode == "upgrade";
+    private GameVersion? localVersion;
+    private string? localStatus;
+    private int localPercent;
+    private IReadOnlyList<SubscriptionModel> models = [];
+    private string model = "";
+    private SubscriptionModel? SelectedModel => models.FirstOrDefault(choice => choice.Id == model);
+    private string effort = "";
+    private string? RequestedEffort => string.IsNullOrEmpty(effort) ? null : effort;
+
+    private void ModelChanged()
+    {
+        effort = Upgrading && !Fixing && NewGamePlanner.DeepGraphicsRequested(idea) ? UpgradeEffort() : "";
+        SettingsChanged();
+    }
+
+    private string idea = "";
+    private string first = "lantern-orchard";
+    private string mode = "original";
+    private string platform = GamePlatform.Mobile;
+    private bool NewGame => mode == "original";
+    private string jobs = "1";
+    private const int DefaultRepairs = 3;
+    private string requests = (1 + DefaultRepairs).ToString();
+    private string? customBudget;
+    private int GameCount => !Extended && !Upgrading && int.TryParse(jobs, out var value) && value is >= 1 and <= 4 ? value : 1;
+    private bool addCourse;
+    private int? prototypeGraphics;
+    private int? developmentMinutes;
+    private bool customDevelopment;
+    private int customDevelopmentMinutes = 60;
+    private sealed class AreaChoice(string id, string label, string hint)
+    {
+        public string Id => $"codex-{id}";
+        public string Label => label;
+        public string Hint => hint;
+        public bool Enabled { get; set; }
+        public int Minutes { get; set; }
+        public string Brief { get; set; } = "";
+        public int Budget => Enabled ? Minutes : 0;
+        public string Direction => Budget > 0 ? Brief.Trim() : "";
+    }
+
+    private readonly AreaChoice graphics = new("graphics", "Graphics and effects", "Refine character meshes, lighting, reflections and particles.");
+    private readonly AreaChoice gameplay = new("gameplay", "Gameplay", "Give players more choices when using a power.");
+    private readonly AreaChoice physics = new("physics", "Physics", "Strengthen crosswinds and make steering more responsive.");
+    private readonly AreaChoice content = new("content", "Content", "Add new rivals and encounters, or specify how many levels to add.");
+    private readonly AreaChoice[] extra = ProductionAreas.Options
+        .Select(option => new AreaChoice(option.Id, option.Name, option.Hint)).ToArray();
+    private IEnumerable<AreaChoice> Areas
+    {
+        get
+        {
+            if (NewGame || Source is not null && (PrototypeGame.IsId(Source.GameId) || OriginalGame.IsId(Source.GameId)))
+                yield return graphics;
+            yield return gameplay;
+            if (NewGame || CanSetUpgradeGraphics) yield return physics;
+            yield return content;
+            var prototype = CanSetUpgradeGraphics ? PrototypeGame.Read(Source!.Manifest) : null;
+            foreach (var choice in extra)
+                if (NewGame || prototype != null && ProductionAreas.Supports(prototype, choice.Label))
+                    yield return choice;
+        }
+    }
+    private int? contentTarget;
+    private int contentDepth = 1;
+    private bool splitDevelopment => Areas.Any(area => area.Enabled);
+    private DevelopmentAllocation? WorkAllocation => splitDevelopment
+        ? new(graphics.Budget, gameplay.Budget, content.Budget, content.Budget > 0 ? contentTarget : null, contentDepth,
+            graphics.Direction, gameplay.Direction, content.Direction, physics.Budget, physics.Direction,
+            Areas.Where(area => extra.Contains(area) && area.Budget > 0)
+                .ToDictionary(area => area.Label, area => new AreaBudget(area.Budget,area.Direction)))
+        : contentTarget.HasValue ? new(0, 0, 0, contentTarget) : null;
+    private bool keepFeel;
+    private bool keepLook;
+    private PrototypeLocks RequestedLocks => Upgrading && !Fixing && Source is { } source && PrototypeGame.IsId(source.GameId)
+        ? new(keepFeel, keepLook) : default;
+    private bool continuePolishing;
+    private bool CanPolishSeries => !Fixing && Upgrading && Source is { } v && PrototypeGame.IsId(v.GameId);
+    private int MinimumRuns => !Extended && continuePolishing && CanPolishSeries ? PolishSeries.Passes : GameCount;
+    private int MaximumRuns => GameCount * CodexProduction.MaxRunsPerGame;
+
+    private static string BudgetSummary(int planned, int total)
+    {
+        int repairs = total - planned;
+        var allowance = repairs == 0 ? "0 automatic repairs" :
+            $"up to {repairs} automatic {(repairs == 1 ? "repair" : "repairs")}";
+        return $"{planned} planned {(planned == 1 ? "call" : "calls")} · {allowance}";
+    }
+
+    private void BudgetChanged()
+    {
+        customBudget = requests;
+        SettingsChanged();
+    }
+
+    private void RestoreBudget()
+    {
+        customBudget = null;
+        ScopeChanged();
+    }
+
+    private void ScopeChanged()
+    {
+        if (!CanPolishSeries) continuePolishing = false;
+        UpdateBudget();
+        SettingsChanged();
+    }
+
+    // Keep a manually chosen total even if a temporary change of scope
+    // requires a higher minimum or a lower maximum.
+    private void UpdateBudget()
+    {
+        requests = customBudget is null ? (MinimumRuns + DefaultRepairs).ToString() :
+            int.TryParse(customBudget, out var cap) ? Math.Clamp(cap, MinimumRuns, MaximumRuns).ToString() : customBudget;
+    }
+
+    private void ResetSeries()
+    {
+        continuePolishing = false;
+        UpdateBudget();
+    }
+
+    private string minutes = "90";
+    private bool manualDeadline;
+    private bool CanResearchUpgrade => Upgrading && !Fixing && Source is not null;
+    private bool CanSetUpgradeGraphics => CanResearchUpgrade && PrototypeGame.IsId(Source!.GameId);
+    private int DevelopmentLength => !NewGame && !CanResearchUpgrade ? 0 : splitDevelopment
+        ? Areas.Sum(area => Math.Clamp(area.Budget, 0, 1440))
+        : customDevelopment ? customDevelopmentMinutes : developmentMinutes ?? 0;
+    private int DevelopmentDeadline => Math.Max(2, DevelopmentLength + (splitDevelopment && NewGame ? 15 : 0));
+    private bool Extended => DevelopmentLength > 0;
+    private bool DeepUpgrade => Upgrading && continuePolishing && NewGamePlanner.DeepGraphicsRequested(idea);
+    private int ResearchDeadline => Math.Max(DeepUpgrade ? 180 : 0, (DevelopmentLength + 30) * GameCount);
+    private string DefaultMinutes => DeepUpgrade ? "180" : "60";
+    private void DeadlineChanged()
+    {
+        manualDeadline = true;
+        SettingsChanged();
+    }
+    private static readonly (string Minutes, string Label)[] TimeOptions =
+        [("60", "1 hour"), ("1440", "1 day"), ("4320", "3 days"), ("10080", "7 days")];
+
+    private void SetMinutes(string value)
+    {
+        manualDeadline = true;
+        if (minutes == value) return;
+        minutes = value;
+        SettingsChanged();
+    }
+
+    private RenderFragment Meter(int percent, string message, bool estimate) => @<div class="build-meter">
+        <div class="meter-copy" role="status" aria-atomic="true">
+            <strong>@percent%</strong>
+            <span>@message</span>
+        </div>
+        <progress aria-label="@(estimate ? "Estimated batch progress" : "Build progress")" max="100" value="@percent">@percent%</progress>
+    </div>;
+    private string dimension = "3d";
+    private const int PrototypeComplexity = 5;
+    private int complexity = PrototypeComplexity;
+    private int minimumComplexity = 1;
+    private (string Format, GenerationEstimate Time)[] estimates = [];
+    private GenerationEstimate? TuningEstimate;
+    private GenerationEstimate BatchEstimate = GenerationTimings.Planning(GameComplexity.Default);
+    private GenerationEstimate UpgradeEstimate
+    {
+        get
+        {
+            var perPass = GenerationTimings.Planning(complexity);
+            return perPass with { Low = perPass.Low * MinimumRuns, High = perPass.High * MinimumRuns };
+        }
+    }
+    private int SuggestedMinutes => Extended && plan?.Refine != false ? ResearchDeadline : Math.Clamp((int)Math.Ceiling((plan is null
+        ? GenerationTimings.Planning(complexity).High.TotalMinutes * MinimumRuns
+        : BatchEstimate.High.TotalMinutes)), 2, SubscriptionAdapter.MaximumBatchMinutes);
+
+    private RenderFragment DirectionInput => @<div>
+        <label for="codex-idea">Upgrade design brief</label>
+        <textarea id="codex-idea" @bind="idea" @bind:event="oninput" @bind:after="UpgradeBriefChanged" maxlength="1100"
+                  rows="4" placeholder="Describe what to change. Example: Add three new levels with different hazards." aria-describedby="codex-idea-help"
+                  disabled="@(busy || BatchIsRunning)"></textarea>
+        <p class="field-help" id="codex-idea-help">Describe the graphics you want or specify how many levels to add. Preview approval shows the planned passes, time estimate and CLI allowance before the build starts.</p>
+        <div class="button-row">
+            @if (CanPolishSeries)
+            {
+                <button type="button" class="action secondary" @onclick="ChooseGraphics" disabled="@(busy || BatchIsRunning)">Substantial graphics upgrade</button>
+            }
+            @if (MoreLevelsAvailable > 0)
+            {
+                <button type="button" class="action secondary" @onclick="ChooseLevels" disabled="@(busy || BatchIsRunning)">Add @MoreLevelsAvailable @(MoreLevelsAvailable == 1 ? "level" : "levels")</button>
+            }
+        </div>
+        <p class="field-help"><strong>Planning estimate</strong> · @UpgradeEstimate.Range for @MinimumRuns planned @(MinimumRuns == 1 ? "pass" : "passes") and initial checks. Large expansions and rendered checks take extra time.</p>
+    </div>;
+
+    private RenderFragment LocalUpgradeControls => @<div class="upgrade-summary">
+    @if (!Extended)
+    {
+        <button type="button" class="action primary" disabled="@(busy || BatchIsRunning)" @onclick="LocalUpgrade">Build local upgrade</button>
+    }
+    <p class="field-help">Free local build for prototype graphics, art style, weather and courses.</p>
+    @if (localBuild is not null || localPercent == 100)
+    {
+        @Meter(localPercent, localStatus ?? "Starting local build…", false)
+    }
+    else if (localStatus is not null)
+    {
+        <p role="status">@localStatus</p>
+    }
+    @if (localBuild is not null)
+    {
+        <button type="button" class="action secondary" @onclick="CancelLocal">Cancel upgrade</button>
+    }
+    @if (localVersion is not null)
+    {
+        @if (sources.FirstOrDefault(v => v.Id == localVersion.ParentId) is { } baseline)
+        {
+            var summary = UpgradeSummary.Describe(baseline, localVersion);
+            @if (summary.Count > 0)
+            {
+                <h3>What changed</h3>
+                <ul>
+                    @foreach (var line in summary) { <li>@line</li> }
+                </ul>
+            }
+        }
+        <p><strong>Monetization</strong> · @GameOffers.Summary(localVersion.Manifest)</p>
+        <PlaytestReportPanel @key="localVersion.Id" Version="localVersion" Busy="busy" />
+        @if (GameCampaign.Count(localVersion.Manifest) > 1)
+        {
+            <label class="check-row"><input id="upgrade-testing" type="checkbox" @bind="testingMode" /> Testing mode · unlock all levels without saving progress</label>
+        }
+        <div class="button-row">
+            <button class="action secondary" type="button" disabled="@busy" @onclick="PlayUpgrade">Play upgraded version</button>
+            @if (result is null)
+            {
+                <a class="action secondary" href="@($"/?version={localVersion.Id}#game-details")">View saved version</a>
+            }
+        </div>
+    }
+    </div>;
+
+    private int MoreLevelsAvailable => Source is not { } source ? 0 :
+        PrototypeGame.IsId(source.GameId) ? PrototypeGame.Read(source.Manifest) is { CourseNoun: not null } game
+            ? Math.Min(3, PrototypeGame.MaxPreviousCourses - game.Courses.Count) : 0 :
+        GameUpgrade.IsEndless(source) ? 0 : Math.Min(3, GameCampaign.Limit - GameCampaign.Count(source.Manifest));
+
+    private string UpgradeEffort() => SelectedModel?.ReasoningLevels.FirstOrDefault(level => level.Effort == "xhigh")?.Effort
+        ?? SelectedModel?.ReasoningLevels.FirstOrDefault(level => level.Effort == "high")?.Effort ?? "";
+
+    private void UpgradeBriefChanged()
+    {
+        if (CanPolishSeries && NewGamePlanner.DeepGraphicsRequested(idea) && !splitDevelopment)
+        {
+            graphics.Enabled = true;
+            graphics.Minutes = 60;
+            complexity = 5;
+            if (effort.Length == 0) effort = UpgradeEffort();
+            ScopeChanged();
+        }
+        else SettingsChanged();
+    }
+
+    private void ChooseGraphics()
+    {
+        if (!NewGamePlanner.DeepGraphicsRequested(idea))
+            idea = $"{idea.Trim()} Substantially improve the graphics. Refine lighting, material definition, scene depth and effects that show player actions.".Trim();
+        graphics.Enabled = true;
+        if (graphics.Minutes == 0) graphics.Minutes = 60;
+        complexity = 5;
+        if (effort.Length == 0) effort = UpgradeEffort();
+        ScopeChanged();
+    }
+
+    private void ChooseLevels()
+    {
+        var brief = $"Add {MoreLevelsAvailable} new levels with distinct layouts and conditions.";
+        if (!idea.Contains(brief, StringComparison.Ordinal))
+            idea = $"{idea.Trim()} {brief}".Trim();
+        UpgradeBriefChanged();
+    }
+
+    private RenderFragment ComplexityControls => @<div class="complexity-control">
+        <label for="codex-complexity">Game complexity <strong>@complexity/5 · @GameComplexity.Label(complexity)</strong></label>
+        <select id="codex-complexity" value="@complexity" @onchange="ChangeComplexity"
+                aria-describedby="complexity-hint" disabled="@(busy || BatchIsRunning || minimumComplexity == 5)">
+            @foreach (var value in Enumerable.Range(minimumComplexity, 6 - minimumComplexity))
+            {
+                <option value="@value">@value · @GameComplexity.Label(value)</option>
+            }
+        </select>
+        <p id="complexity-hint">@GameComplexity.Hint(complexity)</p>
+        @if (minimumComplexity > 1)
+        {
+            <p class="field-help">Upgrades keep at least the selected version’s complexity (@minimumComplexity/5).</p>
+        }
+        <p class="field-help">Codex planning range · @GenerationTimings.Planning(complexity).Range per pass, including the first check. The preview uses comparable saved timings when available.</p>
+    </div>;
+
+    private RenderFragment GraphicsControls => @<div>
+        @if (NewGame)
+        {
+            <label for="codex-graphics-level">Starting graphics quality</label>
+            <select id="codex-graphics-level" value="@(prototypeGraphics?.ToString() ?? "auto")" @onchange="ChangeGraphicsLevel"
+                    disabled="@(busy || BatchIsRunning)">
+                <option value="auto">Automatic</option>
+                <option value="0">Simple prototype</option>
+                <option value="1">Light</option>
+                <option value="2">Standard</option>
+                <option value="3">Detailed</option>
+                <option value="4">Enhanced</option>
+                <option value="5">High</option>
+                <option value="6">Max</option>
+            </select>
+            <p class="field-help">High and Max use denser custom 3D meshes where supported.</p>
+        }
+    </div>;
+
+    private RenderFragment DevelopmentControls => @<fieldset class="development-areas" disabled="@(busy || BatchIsRunning)">
+        <legend>@(NewGame ? "Prototype development" : "Upgrade areas")</legend>
+        <p class="field-help">Choose what to improve. Each area has its own time and optional brief. Leave it at zero to skip it. Work can finish early when the supported changes are exhausted.</p>
+        @if (NewGame)
+        {
+            <p class="field-help">Enemy AI requires racing, duels or an expedition. Camera adjustments depend on the view and controls. Extra production areas require an action prototype.</p>
+        }
+        @foreach (var area in Areas)
+        {
+            <div class="development-area" @key="area.Id">
+                <label class="check-row" for="@area.Id">
+                    <input id="@area.Id" type="checkbox" @bind="area.Enabled" @bind:after="() => AreaChanged(area)" />
+                    <strong>@area.Label</strong>
+                    <span>@area.Budget min</span>
+                </label>
+                @if (area.Enabled)
+                {
+                    <label for="@(area.Id + "-minutes")">@area.Label minutes</label>
+                    <input id="@(area.Id + "-minutes")" type="number" min="0" max="1440" step="1" required
+                           @bind="area.Minutes" @bind:after="SettingsChanged" />
+                    @if (ProductionAreas.Local(area.Label))
+                    {
+                        <p class="field-help">@ProductionAreas.Description(area.Label) Local work ends at the supported limit.</p>
+                    }
+                    @if (area == content)
+                    {
+                        <label for="codex-content-depth">Expansion size</label>
+                        <select id="codex-content-depth" @bind="contentDepth" @bind:after="SettingsChanged">
+                            <option value="1">One addition at a time</option>
+                            <option value="2">Larger groups of additions</option>
+                        </select>
+                        @if (NewGame || Source is { } source && !GameUpgrade.IsEndless(source))
+                        {
+                            @ContentGoal
+                        }
+                    }
+                    <label for="@(area.Id + "-brief")">@area.Label brief (optional)</label>
+                    <textarea id="@(area.Id + "-brief")" rows="2" maxlength="1200" placeholder="@area.Hint"
+                              @bind="area.Brief" @bind:event="oninput" @bind:after="SettingsChanged"></textarea>
+                }
+            </div>
+        }
+        @if (!splitDevelopment)
+        {
+            <label for="codex-development">Whole game development time</label>
+            <select id="codex-development" value="@(customDevelopment ? "custom" : developmentMinutes?.ToString() ?? "0")" @onchange="ChangeDevelopment">
+                <option value="0">Quick build</option>
+                @foreach (var duration in new[] { 5, 15, 30, 60, 120, 180, 360, 720, 1440 })
+                {
+                    <option value="@duration">@(duration < 60 ? $"{duration} minutes" : $"{duration / 60} {(duration == 60 ? "hour" : "hours")}")</option>
+                }
+                <option value="custom">Custom minutes</option>
+            </select>
+            @if (customDevelopment)
+            {
+                <label for="codex-custom-development">Minutes to develop</label>
+                <input id="codex-custom-development" type="number" min="2" max="1440"
+                       @bind="customDevelopmentMinutes" @bind:after="SettingsChanged" />
+            }
+            @if (Extended && (NewGame || Source is { } game && !GameUpgrade.IsEndless(game)))
+            {
+                @ContentGoal
+            }
+        }
+        @if (Extended)
+        {
+            <p class="field-help" role="status"><strong>@DevelopmentLength minutes of development</strong> · @(NewGame ? "One prototype" : "One upgrade") saved with a summary.
+                @if (splitDevelopment && NewGame) { <span>The first build can take up to 15 additional minutes.</span> }
+            </p>
+        }
+    </fieldset>;
+
+    private RenderFragment ContentGoal => @<div>
+        <label for="codex-content-target">Total levels, courses or rounds (optional)</label>
+        <input id="codex-content-target" type="number" min="2" max="16" @bind="contentTarget" @bind:after="SettingsChanged" />
+        <p class="field-help">Leave blank to keep expanding within the existing game. A total stops content work when that many are playable.</p>
+    </div>;
+
+    private void AreaChanged(AreaChoice area)
+    {
+        area.Minutes = area.Enabled ? 60 : 0;
+        if (area == content && !area.Enabled) contentTarget = null;
+        developmentMinutes = null;
+        customDevelopment = false;
+        ResetSeries();
+        SettingsChanged();
+    }
+
+    private void ChangeDevelopment(ChangeEventArgs args)
+    {
+        customDevelopment = args.Value?.ToString() == "custom";
+        developmentMinutes = int.TryParse(args.Value?.ToString(), out var value) ? value : null;
+        SettingsChanged();
+    }
+
+    private void ChangeGraphicsLevel(ChangeEventArgs args)
+    {
+        prototypeGraphics = int.TryParse(args.Value?.ToString(), out var value) ? value : null;
+        if (prototypeGraphics == 6 && !splitDevelopment && !customDevelopment && developmentMinutes is null)
+        {
+            graphics.Enabled = true;
+            graphics.Minutes = 60;
+        }
+        SettingsChanged();
+    }
+
+    private void ChangeComplexity(ChangeEventArgs args)
+    {
+        if (int.TryParse(args.Value?.ToString(), out var level))
+        {
+            complexity = Math.Clamp(level, minimumComplexity, 5);
+        }
+        SettingsChanged();
+    }
+
+    private void ResetComplexity()
+    {
+        var prior = Upgrading && Source is { } source && PrototypeGame.IsId(source.GameId)
+            ? PrototypeGame.Read(source.Manifest).Complexity : (int?)null;
+        minimumComplexity = prior ?? 1;
+        complexity = NewGame ? PrototypeComplexity : Math.Max(prior ?? 1, Upgrading && !Fixing && prior.HasValue ? 4 : GameComplexity.Default);
+        if (!manualDeadline) minutes = DefaultMinutes;
+    }
+    private bool testingMode;
+    private bool allowMature;
+    private bool monetization;
+    private string offerBrief = "";
+    private string pricing = GameOffers.Automatic;
+    private bool ExistingOffer => Upgrading && Source is { } selected && GameOffers.Read(selected.Manifest) != GameOffers.Off;
+    private void ResetUpgradeOptions()
+    {
+        foreach (var area in new[] { graphics, gameplay, physics, content }.Concat(extra))
+        {
+            area.Enabled = false;
+            area.Minutes = 0;
+            area.Brief = "";
+        }
+        contentTarget = null;
+        contentDepth = 1;
+        developmentMinutes = null;
+        customDevelopment = false;
+        keepFeel = false;
+        keepLook = false;
+        addCourse = false;
+        monetization = ExistingOffer;
+        pricing = ExistingOffer && Source is { } source && GameOffers.Read(source.Manifest) is GameOffers.Paid or GameOffers.RemoveAds
+            ? GameOffers.Read(source.Manifest) : GameOffers.Automatic;
+        offerBrief = "";
+    }
+
+    private RenderFragment OfferControls => @<div class="offer-setup">
+        <label class="check-row" for="codex-monetization">
+            <input id="codex-monetization" type="checkbox" @bind="monetization" @bind:after="SettingsChanged" disabled="@(busy || BatchIsRunning)" />
+            @(ExistingOffer ? "Keep test monetization" : "Design with monetization")
+        </label>
+        @if (monetization)
+        {
+            <label for="codex-pricing">How will players pay?</label>
+            <select id="codex-pricing" @bind="pricing" @bind:after="SettingsChanged" disabled="@(busy || BatchIsRunning)">
+                <option value="auto">Choose an in-game offer by gameplay</option>
+                <option value="adfree">Free with ads + one-time Remove Ads</option>
+                <option value="paid">Paid download · no in-game ads or purchases</option>
+            </select>
+            @if (pricing == GameOffers.Paid)
+            {
+                <p class="field-help">Players get the whole game. Set the download price in App Store Connect and Google Play Console before launch. Test builds are free.</p>
+            }
+            else
+            {
+                <label for="codex-offer-brief">How and where should it appear? (optional)</label>
+                <textarea id="codex-offer-brief" maxlength="420" rows="2" placeholder="For example, offer a rewarded clip after a loss or a skippable card between levels."
+                    @bind="offerBrief" @bind:event="oninput" @bind:after="SettingsChanged" disabled="@(busy || BatchIsRunning)"></textarea>
+                @if (pricing == GameOffers.RemoveAds)
+                {
+                    <p class="field-help">Players can dismiss test ads or try removing them once for the whole game. Restore purchases checks ownership on this device. No billing or live ads.</p>
+                }
+                else
+                {
+                    <p class="field-help">@(ExistingOffer && Source is { } item && GameOffers.AutomaticModels.Contains(GameOffers.Read(item.Manifest)) ? "Leave blank to keep this model. Uncheck to remove it in the next version." :
+                        "Leave blank for a model that fits the gameplay.") Choose one optional rewarded clip, skip, upgrade or interstitial. All desktop and mobile previews are free. No billing or live ads.</p>
+                }
+                @if (Upgrading)
+                {
+                    <p class="field-help">Local upgrades use a rule-based choice. Preview approval sends your direction to Codex.</p>
+                }
+            }
+        }
+        else
+        {
+            <p class="field-help">@(ExistingOffer ? "This upgrade removes the test offer. Older versions stay unchanged." : "Off. The game will have no ads or purchases.")</p>
+        }
+    </div>;
+
+    private void ChooseDimension(ChangeEventArgs args)
+    {
+        dimension = args.Value?.ToString() ?? "";
+        SettingsChanged();
+    }
+    private CancellationTokenSource? localBuild;
+    private CodexBatchStatus? result;
+    private bool busy;
+    private string? status;
+    private string? previewFeedback;
+    private const string PreviewRequired = "Select Preview approval in Batch settings to enable approval.";
+    private const string StopBeforeApproval = "Stop the current batch or wait for it to finish before approving another.";
+    private string approvalFeedback = PreviewRequired;
+    private CodexBatchPlan? plan;
+    private CodexBatchStatus? view;
+    private ElementReference approvalHeading;
+    private ElementReference statusHeading;
+    private ElementReference? nextFocus;
+    private bool BatchIsRunning => view?.IsActive == true;
+    private readonly CancellationTokenSource pollingCancellation = new();
+    private Task? polling;
+    private Task? nextChange;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadSources();
+        models = await Production.ListModelsAsync();
+        await Refresh();
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (RequestedUpgrade == loadedUpgrade && RequestedBug == loadedBug) return;
+        loadedUpgrade = RequestedUpgrade;
+        loadedBug = RequestedBug;
+        mode = RequestedUpgrade is null && !Fixing ? "original" : "upgrade";
+        sourceId = RequestedUpgrade ?? "";
+        SourceChanged();
+    }
+
+    private async Task LoadSources()
+    {
+        var snapshot = await Studio.ReadAsync();
+        reports = snapshot.BugReports;
+        sources = snapshot.VisibleVersions.OrderBy(v => v.Id == $"initial-{v.GameId}").ThenByDescending(v => v.Created).ToArray();
+    }
+
+    private async Task ModeChanged()
+    {
+        ResetSeries();
+        allowMature = false;
+        SettingsChanged();
+        if (Upgrading) await LoadSources();
+        ResetUpgradeOptions();
+        ResetComplexity();
+    }
+
+    private string? repositoryNotice;
+    private GameVersion? newerVersion;
+    private string? pendingSource;
+
+    private void SourceChanged()
+    {
+        ResetSeries();
+        allowMature = false;
+        SettingsChanged();
+        repositoryNotice = null;
+        newerVersion = null;
+        pendingSource = Source?.Id;
+        ResetUpgradeOptions();
+        ResetComplexity();
+    }
+
+    private void UseLatest()
+    {
+        if (newerVersion is null) return;
+        sourceId = newerVersion.Id;
+        ResetUpgradeOptions();
+        ResetComplexity();
+        SettingsChanged();
+        repositoryNotice = null;
+        newerVersion = null;
+    }
+
+    private async Task RefreshSourceAsync(GameVersion source, IGameRepositories repositories)
+    {
+        repositoryNotice = "Checking GitHub for newer versions…";
+        StateHasChanged();
+        try
+        {
+            var changed = await repositories.OpenAsync(source.GameId, pollingCancellation.Token);
+            if (sourceId != source.Id || pollingCancellation.IsCancellationRequested) return;
+            repositoryNotice = null;
+            if (!changed) return;
+            await LoadSources();
+            var latest = sources.FirstOrDefault(version => version.GameId == source.GameId);
+            if (latest is null || latest.Id == source.Id || Fixing) return;
+            // Do not silently retarget an explicitly selected version or its approval.
+            newerVersion = latest;
+            repositoryNotice = $"Downloaded {latest.Name} from GitHub. Your selected version is unchanged.";
+        }
+        catch (OperationCanceledException) when (pollingCancellation.IsCancellationRequested) { }
+        catch (RepositoryException error)
+        {
+            repositoryNotice = $"Using the saved local version. {error.Message}";
+        }
+    }
+
+    private void CancelLocal() => localBuild?.Cancel();
+
+    private Task PlayUpgrade() => Run(async () =>
+    {
+        if (localVersion is not { } saved) return;
+        await Studio.LaunchAsync(saved.Id, testingMode);
+        localStatus = $"Starting {saved.Name}…";
+    }, error => localStatus = error);
+
+    private Task LocalUpgrade() => Run(async () =>
+    {
+        if (BatchIsRunning || !Upgrading || Source is not { } source) return;
+        SettingsChanged();
+        localStatus = "Starting local build…";
+        localPercent = 3;
+        using var build = CancellationTokenSource.CreateLinkedTokenSource(pollingCancellation.Token);
+        localBuild = build;
+        try
+        {
+            var saved = await Studio.PolishAsync(source.Id, step =>
+            {
+                localPercent = step.Percent;
+                localStatus = step.Message;
+                StateHasChanged();
+            }, build.Token, allowMature, monetization, monetization ? offerBrief : "", complexity, addCourse, RequestedLocks, pricing, idea, null, DevelopmentLength);
+            await LoadSources();
+            repositoryNotice = null;
+            newerVersion = null;
+            localVersion = saved;
+            sourceId = saved.Id;
+            ResetUpgradeOptions();
+            ResetComplexity();
+            localPercent = 100;
+            localStatus = $"Upgrade saved. {saved.Name} is selected.";
+        }
+        catch (OperationCanceledException) when (build.IsCancellationRequested)
+        {
+            localStatus = "Build cancelled. The selected version is unchanged.";
+        }
+        finally { localBuild = null; allowMature = false; }
+    }, error => localStatus = error);
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender) polling = PollStatusAsync(pollingCancellation.Token);
+        if (!busy && Upgrading && Source is { } source && pendingSource == source.Id)
+        {
+            pendingSource = null;
+            if (Services.GetService(typeof(IGameRepositories)) is IGameRepositories { Enabled: true } repositories)
+            {
+                await Run(() => RefreshSourceAsync(source, repositories));
+                if (!pollingCancellation.IsCancellationRequested) StateHasChanged();
+            }
+        }
+        if (nextFocus is { } target)
+        {
+            nextFocus = null;
+            await target.FocusAsync();
+        }
+    }
+
+    private async Task PollStatusAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                // Wake immediately on a scheduler event. A quiet CLI only needs a local clock refresh.
+                var changed = nextChange ?? Production.NextChange;
+                if (BatchIsRunning)
+                {
+                    try { await changed.WaitAsync(TimeSpan.FromSeconds(15), cancellationToken); }
+                    catch (TimeoutException) { }
+                }
+                else await changed.WaitAsync(cancellationToken);
+
+                // Coalesce rapid scheduler events without interrupting an approval, stop or local build.
+                await Task.Delay(100, cancellationToken);
+                while (busy) await Task.Delay(200, cancellationToken);
+                if (cancellationToken.IsCancellationRequested) return;
+                await Run(() => UpdateStatus());
+                if (!cancellationToken.IsCancellationRequested) StateHasChanged();
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        pollingCancellation.Cancel();
+        if (polling is not null) await polling;
+        pollingCancellation.Dispose();
+    }
+
+    private int settingsRevision;
+    private void SettingsChanged()
+    {
+        settingsRevision++;
+        if (!manualDeadline) minutes = DefaultMinutes;
+        result = null;
+        if (Upgrading) jobs = "1";
+        localStatus = null;
+        localPercent = 0;
+        localVersion = null;
+        testingMode = false;
+        previewFeedback = null;
+        if (plan is not null)
+        {
+            plan = null;
+            approvalFeedback = "Settings changed. Select Preview approval to review the updated batch.";
+        }
+    }
+
+    private Task Preview() => Run(async () =>
+    {
+        plan = null;
+        previewFeedback = null;
+        approvalFeedback = PreviewRequired;
+        if (SelectedModel is null)
+        {
+            previewFeedback = "Select a Codex model from the list.";
+            return;
+        }
+        var gameCount = GameCount;
+        var runLimit = NewGame || Upgrading ? MinimumRuns + DefaultRepairs : int.TryParse(requests, out var budget) ? budget : 0;
+        var deadline = Extended ? DevelopmentDeadline : int.TryParse(minutes, out var maximum) ? maximum : 0;
+        if (splitDevelopment && !Extended && (NewGame || CanResearchUpgrade))
+        {
+            previewFeedback = "Enter minutes for at least one selected area, or clear the checkboxes for a quick build.";
+            return;
+        }
+        if (customDevelopment && !splitDevelopment && customDevelopmentMinutes is < 2 or > 1440)
+        {
+            previewFeedback = "Choose 2 to 1,440 custom development minutes.";
+            return;
+        }
+        if (deadline == 0 || runLimit == 0)
+        {
+            previewFeedback = "Enter whole numbers for the batch settings.";
+            return;
+        }
+        var revision = settingsRevision;
+        var proposal = Upgrading
+            ? await Production.PlanUpgradeAsync(model, idea, sourceId, runLimit, deadline, RequestedBug, allowMature, monetization, offerBrief, complexity, RequestedEffort, !Extended && continuePolishing, addCourse, RequestedLocks, pricing, null, timedDevelopment: Extended, allocation: Extended ? WorkAllocation : null)
+            : NewGame
+                ? await Production.PlanAsync(model, idea, gameCount, runLimit, deadline, dimension: dimension, allowMature: allowMature, monetization: monetization, offerBrief: offerBrief, complexity: complexity, effort: RequestedEffort, continuePolishing: !Extended && continuePolishing, pricing: pricing, platform: platform, graphicsLevel: prototypeGraphics, refine: false, developmentMinutes: 0, timedDevelopment: Extended, allocation: Extended ? WorkAllocation : null)
+                : await Production.PlanAsync(model, idea, gameCount, runLimit, deadline, first, allowMature: allowMature, monetization: monetization, offerBrief: offerBrief, effort: RequestedEffort, pricing: pricing);
+        if (revision != settingsRevision) return;
+        plan = proposal;
+        // Read local history once per distinct workload, never during the status refresh loop.
+        var groups = plan.Jobs.GroupBy(job => (Format: job.TimingFormat, job.Dimension, job.Complexity))
+            .Select(group => (group.Key.Format, Count: group.Count(), Time: Production.Estimate(plan.Model,
+                group.Key.Complexity, group.Key.Dimension, group.Key.Format, effort: plan.Effort))).ToArray();
+        estimates = groups.Select(group => (group.Format, group.Time)).ToArray();
+        TuningEstimate = Production.EstimateRefinement(plan);
+        BatchEstimate = new(TimeSpan.FromTicks(groups.Sum(group => group.Count * group.Time.Low.Ticks)),
+            TimeSpan.FromTicks(groups.Sum(group => group.Count * group.Time.High.Ticks)), 0, 0);
+        approvalFeedback = "Review the exact prompts and limits before approving.";
+        nextFocus = approvalHeading;
+    }, error => previewFeedback = error);
+
+    private Task Start() => Run(async () =>
+    {
+        if (BatchIsRunning || plan is not { } approved || approved.AllowMature != allowMature ||
+            approved.Jobs.Count != MinimumRuns ||
+            approved.Minutes != (Extended ? DevelopmentDeadline : int.TryParse(minutes, out var deadline) ? deadline : 0) ||
+            NewGame && approved.Platform != platform ||
+            approved.Model != model || approved.Effort != RequestedEffort || approved.Locks != RequestedLocks) return;
+        allowMature = false;
+        effort = "";
+        ResetSeries();
+        ResetUpgradeOptions();
+        plan = null;
+        approvalFeedback = PreviewRequired;
+        status = null;
+        result = null;
+        nextFocus = statusHeading;
+        try
+        {
+            await Production.StartAsync(approved);
+            status = "Batch approved. Leave the local studio server running.";
+        }
+        catch (InvalidOperationException error)
+        {
+            status = error.Message;
+        }
+        await UpdateStatus(approved.Id);
+    });
+
+    private Task Refresh() => Run(async () =>
+    {
+        await UpdateStatus();
+        status = null;
+    });
+
+    private async Task UpdateStatus(string? startedId = null)
+    {
+        nextChange = Production.NextChange;
+        var current = await Production.ReadAsync(startedId ?? view?.BatchId);
+        if (current.Progress?.FinishedAt is not null)
+        {
+            result = current;
+            status = null;
+            view = null;
+            await LoadSources();
+            if (Upgrading && plan is null && current.Queue is { } queue)
+            {
+                GameVersion? saved = current.Progress.LatestCheckpoint is { } latest
+                    ? sources.FirstOrDefault(version => version.Id == latest) : null;
+                foreach (var job in queue.Jobs.Where(j => current.Progress.LatestCheckpoint is null && j.Status == ProductionJobStatus.Completed))
+                {
+                    var pass = sources.FirstOrDefault(v => v.Id == $"codex-{job.Id}" && v.ParentId == (saved?.Id ?? sourceId));
+                    if (pass is null) break;
+                    saved = pass;
+                }
+                if (saved is not null)
+                {
+                    sourceId = saved.Id;
+                    ResetUpgradeOptions();
+                    ResetComplexity();
+                    repositoryNotice = null;
+                    newerVersion = null;
+                    localVersion = saved;
+                    localStatus = Fixing ? "Fix candidate saved. Open it in the Library to retest the report." :
+                        $"Upgrade saved. {saved.Name} is selected.";
+                }
+            }
+            return;
+        }
+        if (current.IsActive) result = null;
+        view = current;
+    }
+
+    private async Task Stop()
+    {
+        if (view?.BatchId is not { } batchId) return;
+        try
+        {
+            status = await Production.StopBatchAsync(batchId)
+                ? "Local stop requested. A call already sent can still count against your ChatGPT allowance."
+                : "That batch is no longer active. Batch status has been refreshed.";
+            await UpdateStatus();
+        }
+        catch (Exception error) when (error is IOException or InvalidOperationException or OperationCanceledException)
+        {
+            status = "Unable to confirm that the batch stopped. Check the studio log.";
+        }
+    }
+
+    private async Task Run(Func<Task> action, Action<string>? reportError = null)
+    {
+        if (busy) return;
+        busy = true;
+        try { await action(); }
+        catch (Exception error) when (error is ArgumentException or IOException or InvalidOperationException or
+            InvalidDataException or UnauthorizedAccessException or OperationCanceledException or System.Text.Json.JsonException)
+        {
+            if (reportError is null) status = error.Message;
+            else reportError(error.Message);
+        }
+        finally { busy = false; }
+    }
+}

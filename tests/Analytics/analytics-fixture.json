@@ -1,0 +1,17 @@
+{
+  "label": "Synthetic player and accounting fixture. Contains no production records and incurs no cost.",
+  "sessions": [
+    {"fixturePlayerId": "fixture-a", "day": "2026-12-10", "source": "syntheticPlayerFixture"},
+    {"fixturePlayerId": "fixture-a", "day": "2026-12-11", "source": "syntheticPlayerFixture"},
+    {"fixturePlayerId": "fixture-a", "day": "2026-12-11", "source": "syntheticPlayerFixture"},
+    {"fixturePlayerId": "fixture-a", "day": "2026-12-17", "source": "syntheticPlayerFixture"},
+    {"fixturePlayerId": "fixture-b", "day": "2026-12-12", "source": "syntheticPlayerFixture"},
+    {"fixturePlayerId": "fixture-c", "day": "2026-12-17", "source": "syntheticPlayerFixture"}
+  ],
+  "entries": [
+    {"id": "test-sales-1", "day": "2026-12-11", "kind": "revenue", "amountEur": 18.00, "source": "syntheticPlayerFixture"},
+    {"id": "test-sales-1", "day": "2026-12-11", "kind": "revenue", "amountEur": 18.00, "source": "syntheticPlayerFixture"},
+    {"id": "test-engine-1", "day": "2026-12-12", "kind": "cost", "amountEur": 4.50, "source": "syntheticPlayerFixture"},
+    {"id": "test-later-1", "day": "2026-12-19", "kind": "cost", "amountEur": 1.00, "source": "syntheticPlayerFixture"}
+  ]
+}

@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="CodexDashboard" />
+    <InternalsVisibleTo Include="GenerationTimes" />
+    <EmbeddedResource Include="GenerationTimings.sql" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../GameFactory.Repositories/GameFactory.Repositories.csproj" />
+    <ProjectReference Include="../GameFactory.Assets/GameFactory.Assets.csproj" />
+    <ProjectReference Include="../GameFactory.Core/GameFactory.Core.csproj" />
+    <ProjectReference Include="../GameFactory.Library/GameFactory.Library.csproj" />
+    <ProjectReference Include="../GameFactory.Storage/GameFactory.Storage.csproj" />
+    <ProjectReference Include="../GameFactory.Routing/GameFactory.Routing.csproj" />
+    <ProjectReference Include="../GameFactory.Dispatch.Contracts/GameFactory.Dispatch.Contracts.csproj" />
+    <ProjectReference Include="../GameFactory.Attempts/GameFactory.Attempts.csproj" />
+    <ProjectReference Include="../GameFactory.Production/GameFactory.Production.csproj" />
+    <ProjectReference Include="../GameFactory.Learning/GameFactory.Learning.csproj" />
+    <ProjectReference Include="../GameFactory.Resources/GameFactory.Resources.csproj" />
+    <ProjectReference Include="../GameFactory.Monetization/GameFactory.Monetization.csproj" />
+    <ProjectReference Include="../GameFactory.Subscription/GameFactory.Subscription.csproj" />
+  </ItemGroup>
+</Project>

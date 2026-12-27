@@ -1,0 +1,196 @@
+@using GameFactory.Core
+@inject IStudio Studio
+@inject IServiceProvider Services
+@using Microsoft.Extensions.DependencyInjection
+@implements IDisposable
+
+<details class="coverage">
+    <summary>
+        Automated playtest
+        @if (report is not null)
+        {
+            var cleared = report.Rounds.Count(r => r.Status is "win" or "pass");
+            <span class="@(cleared < report.Rounds.Length ? "attention" : "passed")">@cleared / @report.Rounds.Length passed</span>
+        }
+    </summary>
+    <p class="field-help">Runs locally in Godot without using your Codex allowance or changing your saves.</p>
+    @if (report is not null)
+    {
+        <p>Last checked @report.Tested.ToLocalTime().ToString("d MMM yyyy · HH:mm")</p>
+        <ul class="checks">
+            @foreach (var round in report.Rounds)
+            {
+                <li>
+                    <strong>@Label(round.Mode)</strong>
+                    <span>@Outcome(round.Status)</span>
+                    @if (round.Target > 0) { <span>@round.Score / @round.Target · @round.Seconds.ToString("0.#")s</span> }
+                </li>
+            }
+        </ul>
+        @if (report.Rounds.Any(r => r.Status is not ("win" or "pass")))
+        {
+            <p class="attention">Try the unfinished rounds first. The automated player may have missed a strategy.</p>
+        }
+    }
+    <p class="field-help">@Advice</p>
+    @if (runner is not null)
+    {
+        <p role="status">@activity</p>
+        <button type="button" class="action secondary" @onclick="Cancel">Stop test</button>
+    }
+    else
+    {
+        <div class="test-actions">
+            <button type="button" class="action secondary" disabled="@Busy" @onclick="Run">Run automated playtest</button>
+            @if (CanSimulate)
+            {
+                <button type="button" class="action secondary" disabled="@Busy" @onclick="CheckControls">Check controls</button>
+            }
+            @if (CanInspect)
+            {
+                <button type="button" class="action secondary" disabled="@Busy" @onclick="Inspect">Check visibility</button>
+            }
+        </div>
+        @if (CanSimulate)
+        {
+            <p class="field-help">The control check tries the main round with four simulated playing styles. @Inputs</p>
+        }
+        @if (CanInspect)
+        {
+            <p class="field-help">The visibility check looks for hard-to-read text and sudden changes in brightness during the opening seconds.</p>
+        }
+    }
+    @if (controls is { } rows)
+    {
+        <div role="status">
+            <p><strong>Simulated controls</strong> · @rows.Sum(r => r.Wins) of @rows.Sum(r => r.Attempts) runs won</p>
+            <ul class="checks">
+                @foreach (var row in rows)
+                {
+                    <li>
+                        <strong>@row.Style</strong>
+                        <span>@row.Wins / @row.Attempts won</span>
+                        <span>@row.Progress.ToString("P0") of goal on average</span>
+                        @if (row.Stalls > 0) { <span class="attention">@row.Stalls stuck</span> }
+                    </li>
+                }
+            </ul>
+            @if (rows.Any(r => r.Wins == 0 || r.Stalls > 0))
+            {
+                <p class="attention">Try the hardest inputs yourself. Pay attention to the first goal and recovery after mistakes.</p>
+            }
+            <p class="field-help">These simulations vary reaction time and accuracy. Test how the controls feel on the actual device too.</p>
+        </div>
+    }
+    @if (result is { } view)
+    {
+        <div role="status">
+            <p><strong>Visibility</strong> · @view.RiskySamples of @view.Samples samples flagged</p>
+            <ul class="checks">
+                <li><strong>HUD contrast</strong> @view.MinContrast.ToString("0.#") to 1 minimum · @view.TypicalContrast.ToString("0.#") to 1 typical</li>
+                @if (view.TargetSamples > 0)
+                {
+                    <li><strong>Waypoint contrast</strong> @view.MinTargetContrast.ToString("0.#") to 1 minimum across @view.TargetSamples samples</li>
+                }
+                <li><strong>Largest brightness change</strong> @view.MaxBrightnessJump.ToString("P1")</li>
+            </ul>
+            <p class="@(view.RiskySamples > 0 ? "attention" : "passed")">@view.Suggestion</p>
+            <p class="field-help">@view.Caveat</p>
+        </div>
+    }
+    @if (error is not null) { <p role="alert">@error</p> }
+</details>
+
+@code {
+    [Parameter, EditorRequired] public GameVersion Version { get; set; } = default!;
+    [Parameter] public bool Busy { get; set; }
+    private PlaytestReport? report;
+    private VisibilityResult? result;
+    private string? activity;
+    private ControlCheck[]? controls;
+    private bool CanSimulate => PrototypeGame.IsId(Version.GameId) &&
+        Services.GetService<Func<IPrototypeLab>>() is not null;
+    private bool CanInspect => CanSimulate && PrototypeGame.Read(Version.Manifest).HasPerspective;
+    private string Inputs => GamePlatform.Read(Version.Manifest) == GamePlatform.Mobile
+        ? "Test touch timing and accuracy."
+        : PrototypeGame.Read(Version.Manifest).UsesAnalogSteering
+            ? "Compare keyboard and pointer steering."
+            : "Test action timing and precision.";
+    private CancellationTokenSource? runner;
+    private string? error;
+
+    private string Advice => PrototypeGame.IsId(Version.GameId)
+        ? "The player tries each round and the hidden bonus. Check the controls, readability and difficulty yourself too."
+        : GameCampaign.Count(Version.Manifest) > 1
+            ? "Run the test to check each level and the campaign controls. Try returning to a completed level after reopening the game."
+            : $"The game runs its built-in gameplay checks. Try it on the target platform ({GamePlatform.Label(GamePlatform.Read(Version.Manifest))}) to judge the controls and presentation.";
+    private string Label(string mode)
+    {
+        if (PrototypeGame.IsId(Version.GameId) && PrototypeGame.Read(Version.Manifest) is { Courses.Count: > 0 } game)
+        {
+            if (mode == "main") return game.CourseLabel(game.Courses.Count + 1);
+            if (mode.StartsWith("course", StringComparison.Ordinal) && int.TryParse(mode[6..], out int number))
+                return game.CourseLabel(number);
+        }
+        return mode switch
+        {
+            "main" => "Original", "starlight" => "Secret round", _ => char.ToUpperInvariant(mode[0]) + mode[1..]
+        };
+    }
+    private static string Outcome(string status) => status switch
+    {
+        "pass" => "Passed", "win" => "Won", "loss" => "Lost", "stalled" => "Stuck", _ => "Timed out"
+    };
+
+    protected override async Task OnInitializedAsync() =>
+        report = await Studio.LastPlaytestAsync(Version.Id, CancellationToken.None);
+
+    private async Task Run()
+    {
+        if (Busy || runner is not null) return;
+        using var request = new CancellationTokenSource();
+        runner = request;
+        activity = "Playing this version in a temporary game folder…";
+        error = null;
+        try { report = await Studio.RunPlaytestAsync(Version.Id, request.Token); }
+        catch (OperationCanceledException) when (request.IsCancellationRequested) { error = "Test stopped. Earlier results are unchanged."; }
+        catch (InvalidDataException ex) { error = ex.Message; }
+        catch (Exception) { error = "Could not finish the local playtest. Check the Godot installation and try again."; }
+        finally { runner = null; }
+    }
+
+    private Task Inspect() => TestWithLabAsync(visibility: true);
+    private Task CheckControls() => TestWithLabAsync(visibility: false);
+
+    private async Task TestWithLabAsync(bool visibility)
+    {
+        if (Busy || runner is not null || !(visibility ? CanInspect : CanSimulate)) return;
+        using var request = new CancellationTokenSource();
+        runner = request;
+        activity = visibility ? "Measuring contrast and lighting during gameplay…" : "Simulating four playing styles…";
+        error = null;
+        try
+        {
+            var saved = (await Studio.ReadAsync()).VisibleVersions.Single(v => v.Id == Version.Id && v.Manifest == Version.Manifest);
+            request.Token.ThrowIfCancellationRequested();
+            var game = PrototypeGame.Read(saved.Manifest);
+            using var lab = Services.GetRequiredService<Func<IPrototypeLab>>()();
+            if (visibility) result = await lab.InspectAsync(game, request.Token);
+            else controls = await ControlCheck.RunAsync(lab, game, request.Token);
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested)
+        {
+            error = visibility ? "Visibility check stopped." : "Control check stopped.";
+        }
+        catch (Exception)
+        {
+            error = visibility
+                ? "No frames measured. Check that the selected game is available and Godot can render on this Mac."
+                : "Control check failed. Check that the selected game and Godot are available.";
+        }
+        finally { runner = null; }
+    }
+
+    private void Cancel() => runner?.Cancel();
+    public void Dispose() => Cancel();
+}

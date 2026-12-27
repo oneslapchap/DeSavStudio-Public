@@ -1,0 +1,76 @@
+.time-options {
+    display: flex;
+    flex-wrap: wrap;
+    margin-top: .5rem;
+    gap: .45rem;
+}
+
+.time-options button {
+    background: transparent;
+    color: var(--quiet);
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    min-height: 38px;
+    padding: .35rem .65rem;
+    font-weight: 650;
+    font-size: .9rem;
+}
+
+.time-options button[aria-pressed=true], .time-options button:hover {
+    color: var(--accent);
+    background-color: #293222;
+    border-color: #809664;
+}
+
+.complexity-control, .usage-estimate {
+    margin: 1rem 0;
+    padding: .85rem 1rem;
+    border: 1px solid var(--line);
+    border-radius: .75rem;
+    background: #20281f;
+}
+.complexity-control label, .deadline-suggestion {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .45rem .8rem;
+}
+.complexity-control label { justify-content: space-between; margin: 0; }
+.complexity-control select { width: 100%; margin-top: .5rem; }
+.complexity-control p, .usage-estimate p { margin: .5rem 0 0; }
+.deadline-suggestion, .usage-estimate p { color: var(--quiet); font-size: .9rem; }
+.complexity-control strong, .usage-estimate strong { color: var(--accent); }
+.deadline-suggestion { margin-top: .75rem; }
+#codex-effort-help span {
+    display: block;
+    margin-bottom: .2rem;
+}
+
+.build-meter { margin: 1rem 0; min-width: 0; }
+.meter-copy { display: flex; align-items: center; gap: .9rem; line-height: 1.35; }
+.meter-copy strong {
+    color: var(--accent);
+    font-size: 1.75rem;
+    letter-spacing: -.04em;
+    font-variant-numeric: tabular-nums;
+}
+.meter-copy span { overflow-wrap: anywhere; }
+.build-meter progress {
+    display: block;
+    appearance: none;
+    width: 100%;
+    height: .7rem;
+    margin: .6rem 0;
+    background: #373e34;
+    border: 0;
+    border-radius: 999px;
+    overflow: hidden;
+    accent-color: var(--accent);
+}
+.build-meter progress::-webkit-progress-bar { background-color: #373e34; }
+.build-meter progress::-webkit-progress-value { background: var(--accent); border-radius: 999px; }
+.build-meter progress::-moz-progress-bar { background: var(--accent); border-radius: 999px; }
+
+@media (prefers-reduced-motion: no-preference) {
+    .build-meter progress::-webkit-progress-value { transition: width .4s ease-out; }
+}

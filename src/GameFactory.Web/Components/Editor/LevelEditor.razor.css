@@ -1,0 +1,245 @@
+.level-editor {
+    --level-ink: #edf4f8;
+    --level-muted: #9fb3c1;
+    --level-accent: #65dec4;
+    --level-panel: #111d29;
+    --level-border: #2b4353;
+    border: 1px solid var(--level-border);
+    border-radius: 16px;
+    background: var(--level-panel);
+    color: var(--level-ink);
+    padding: clamp(16px, 3vw, 26px);
+}
+
+.editor-heading h2, .editor-history h3 {
+    margin: 0 0 7px;
+}
+
+.editor-heading p, .editor-preview p {
+    color: var(--level-muted);
+    margin: 0;
+}
+
+.editor-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(13rem, 2fr);
+    gap: clamp(16px, 4vw, 30px);
+    margin-top: 20px;
+}
+
+.editor-preview, .editor-history {
+    min-width: 0;
+}
+
+.editor-history {
+    border-left: 1px solid var(--level-border);
+    padding-left: 20px;
+}
+
+label {
+    display: flex;
+    justify-content: space-between;
+    font-weight: 650;
+    gap: 12px;
+}
+
+output {
+    color: var(--level-accent);
+    font-variant-numeric: tabular-nums;
+}
+
+input[type=range] {
+    width: 100%;
+    margin: 8px 0 16px;
+    accent-color: var(--level-accent);
+}
+
+.orchard-plot {
+    background: linear-gradient(160deg, #173247, #10232c);
+    border: 1px solid var(--level-border);
+    border-radius: 10px;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    height: 7rem;
+    margin-bottom: 10px;
+    overflow: hidden;
+}
+
+.orchard-lane {
+    position: relative;
+}
+
+.orchard-lane + .orchard-lane {
+    border-left: 1px solid var(--level-border);
+}
+
+.orchard-lane span {
+    position: absolute;
+    top: var(--level-y);
+    left: 50%;
+    transform: translate(-50%, -50%);
+    border: 2px solid #ffd386;
+    border-radius: 50%;
+    height: 13px;
+    width: 13px;
+    background: #d88648;
+    outline: 4px solid #864e365c;
+}
+
+.orchard-timeline {
+    display: flex;
+    gap: 3px;
+    height: 8px;
+    margin-bottom: 7px;
+}
+
+.orchard-timeline span {
+    border-radius: 3px;
+}
+
+.orchard-safe {
+    background: var(--level-accent);
+    flex: var(--level-duration);
+}
+
+.orchard-warning {
+    background: repeating-linear-gradient(45deg, #ffcb74, #ffcb74 4px, #91633a 4px, #91633a 7px);
+    flex: 1;
+}
+
+.orchard-rest {
+    background: var(--level-border);
+    flex: var(--level-duration);
+}
+
+.tank-preview {
+    display: grid;
+    gap: 10px;
+    grid-template-columns: 1fr 1fr;
+    margin-bottom: 12px;
+}
+
+.tank-preview div {
+    border: 1px solid var(--level-border);
+    border-radius: 9px;
+    padding: 10px;
+}
+
+.tide-preview {
+    display: grid;
+    gap: 7px;
+    list-style: none;
+    margin: 0 0 12px;
+    padding: 0;
+}
+
+.tide-preview li {
+    align-items: center;
+    display: grid;
+    gap: 8px;
+    grid-template-columns: minmax(8rem, 1fr) minmax(2rem, 1fr) 2.5rem;
+}
+
+meter {
+    display: block;
+    width: 100%;
+}
+
+.editor-preview .editor-state {
+    color: var(--level-ink);
+    margin: 12px 0 8px;
+}
+
+.editor-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+}
+
+.editor-history dl {
+    display: grid;
+    gap: 4px;
+    margin: 0 0 12px;
+}
+
+.editor-history dl div {
+    display: flex;
+    gap: 8px;
+    justify-content: space-between;
+}
+
+.editor-history dt {
+    color: var(--level-muted);
+}
+
+.editor-history dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+    text-align: right;
+}
+
+.editor-history label {
+    margin-top: 16px;
+}
+
+textarea {
+    box-sizing: border-box;
+    background: #0c1721;
+    border: 1px solid var(--level-border);
+    border-radius: 7px;
+    color: var(--level-ink);
+    font: inherit;
+    margin: 7px 0;
+    padding: 8px 10px;
+    resize: vertical;
+    width: 100%;
+}
+
+button {
+    background: #1b3444;
+    border: 1px solid #3e6172;
+    border-radius: 7px;
+    color: var(--level-ink);
+    cursor: pointer;
+    font: inherit;
+    min-height: 36px;
+    padding: 7px 10px;
+}
+
+button:hover:not(:disabled) {
+    background: #284859;
+}
+
+button:disabled {
+    opacity: .48;
+    cursor: default;
+}
+
+button:focus-visible, input:focus-visible, textarea:focus-visible {
+    outline: 2px solid var(--level-accent);
+    outline-offset: 3px;
+}
+
+.editor-error, .editor-status {
+    margin: 11px 0 0;
+}
+
+.editor-error {
+    color: #ffafad;
+}
+
+.editor-status {
+    color: var(--level-accent);
+}
+
+@media (max-width: 680px) {
+    .editor-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .editor-history {
+        border-left: 0;
+        border-top: 1px solid var(--level-border);
+        padding: 15px 0 0;
+    }
+}

@@ -1,0 +1,243 @@
+@page "/production"
+@using GameFactory.Production
+@using GameFactory.Learning
+@using GameFactory.Resources
+@using GameFactory.Core
+@inject ProductionQueue Queue
+@inject GameFactory.Web.LocalResourceProbe Resources
+@inject IStudio Studio
+@inject IGameLibrary Library
+@inject LearningJournal Journal
+
+<PageTitle>Production · DeSav Studio</PageTitle>
+<div class="studio-shell">
+    <header class="studio-top">
+        <a class="wordmark" href="/">DeSav Studio</a>
+        <nav class="studio-nav" aria-label="Studio"><a href="/codex-production">Codex production</a><a href="/">Library</a><a href="/routing">Routing</a><a href="/production" aria-current="page">Production</a></nav>
+        <span class="local-status">Local simulation</span>
+    </header>
+    <main class="studio-content">
+        <div class="section-header"><div><h1>Production</h1><p>@queueState · €0 additional spend</p></div></div>
+        <div class="detail-grid">
+            <section class="panel">
+                <h2>Simulation controls</h2>
+                <label for="production-mode">Mode</label>
+                <select id="production-mode" @bind="mode">
+                    @foreach (var value in Enum.GetValues<ProductionMode>())
+                    {
+                        <option value="@value">@value</option>
+                    }
+                </select>
+                @if (BatchMode)
+                {
+                    <label for="production-deadline">Minutes until stop</label>
+                    <input id="production-deadline" type="number" min="1" max="480" @bind="batchMinutes" />
+                    <label for="production-max-jobs">Maximum jobs</label>
+                    <input id="production-max-jobs" type="number" min="1" max="10" @bind="batchMaximumJobs" />
+                }
+                <div class="button-row">
+                    <button class="action secondary" @onclick="Stop">Stop</button>
+                    @if (BatchMode)
+                    {
+                        <button class="action primary" @onclick="StartBatch" disabled="@(busy || activeBatch)">Start local batch</button>
+                    }
+                    else
+                    {
+                        <button class="action secondary" @onclick="Resume" disabled="@(busy || activeBatch)">Resume</button>
+                        <button class="action primary" @onclick="Step" disabled="@(busy || activeBatch)">Run one job</button>
+                    }
+                    <button class="action secondary" @onclick="RefreshStatus" disabled="@busy">Refresh queue</button>
+                </div>
+                <p class="field-help">Start local batch authorizes queued local mock jobs up to your cap and deadline while the dashboard server runs. A server restart requires an explicit new start.</p>
+            </section>
+            <section class="panel">
+                <h2>Enqueue a game</h2>
+                <label for="production-game">Game</label>
+                <select id="production-game" @bind="game">
+                    @foreach (var title in ArcadeSpecs.Titles)
+                    {
+                        <option value="@title">@title</option>
+                    }
+                </select>
+                <label for="production-seed">Seed</label>
+                <input id="production-seed" type="number" min="0" @bind="seed" />
+                <label class="check-row"><input type="checkbox" @bind="approve" />Approve this game for simulation</label>
+                <button class="action primary" @onclick="Enqueue" disabled="@busy">Add to queue</button>
+            </section>
+            <section class="panel">
+                <h2>Queue</h2>
+                @if (rows.Count == 0) { <p>No simulation jobs.</p> }
+                <ul class="version-list">
+                    @foreach (var row in rows)
+                    {
+                        <li>
+                            @row.GameId · @row.Status · seed @row.Seed
+                            @if (row.Status == ProductionJobStatus.Pending && !row.Approved)
+                            {
+                                <button class="action secondary" disabled="@busy" @onclick="() => Approve(row.Id)">Approve</button>
+                            }
+                            @if (row.Status == ProductionJobStatus.Completed)
+                            {
+                                <button class="action secondary" disabled="@busy" @onclick="() => Import(row)">Save to library</button>
+                                @if (row.Rating is null)
+                                {
+                                    <label>Simulation rating <input type="number" min="1" max="10" @bind="simulationRating" /></label>
+                                    <button class="action secondary" disabled="@busy" @onclick="() => Rate(row)">Record rating</button>
+                                }
+                            }
+                        </li>
+                    }
+                </ul>
+                @if (status is not null) { <p role="status">@status</p> }
+            </section>
+            <section class="panel">
+                <h2>Review recommendations</h2>
+                @if (recommendations.Count == 0) { <p>Rate a saved game to see its recommendation.</p> }
+                <ul>
+                    @foreach (var item in recommendations) { <li>@item</li> }
+                </ul>
+            </section>
+        </div>
+    </main>
+</div>
+
+@code {
+    private ProductionMode mode = ProductionMode.Manual;
+    private string game = "lantern-orchard";
+    private int seed = 42;
+    private int batchMinutes = 30;
+    private int batchMaximumJobs = 3;
+    private bool activeBatch;
+    private bool BatchMode => mode is ProductionMode.Autonomous or ProductionMode.Overnight;
+    private bool approve;
+    private bool busy;
+    private string? status;
+    private string queueState = "Paused";
+    private readonly List<ProductionJob> rows = [];
+    private int simulationRating = 7;
+    private readonly List<string> recommendations = [];
+
+    protected override Task OnInitializedAsync() => Refresh();
+
+    private async Task Refresh()
+    {
+        var queue = await Queue.SnapshotAsync();
+        activeBatch = !queue.Paused && queue.Batch is not null;
+        queueState = queue.Paused ? $"Paused · {queue.PauseReason}" :
+            activeBatch ? $"Batch active · {queue.Mode}" : $"Active · {queue.Mode}";
+        rows.Clear();
+        rows.AddRange(queue.Jobs);
+        var library = await Studio.ReadAsync();
+        recommendations.Clear();
+        var decisions = Journal.Read().Overrides.ToDictionary(item => item.VersionId, item => (LearningAction?)item.Action);
+        foreach (var review in library.Reviews)
+        {
+            var title = library.Versions.FirstOrDefault(version => version.Id == review.VersionId)?.Name;
+            recommendations.Add($"{title} · {LearningPolicy.EvaluateRating(review.Rating, decisions.GetValueOrDefault(review.VersionId)).Action}");
+        }
+    }
+
+    private async Task Stop()
+    {
+        try
+        {
+            await Queue.StopAsync();
+            status = "Queue stopped.";
+            await Refresh();
+        }
+        catch (Exception error) when (error is IOException or InvalidOperationException or InvalidDataException or OperationCanceledException)
+        {
+            status = $"Unable to confirm that the queue stopped. {error.Message}";
+        }
+    }
+
+    private Task Rate(ProductionJob job) => Run(async () =>
+    {
+        await Queue.RecordRatingAsync(job.Id, simulationRating);
+        status = $"Simulation rating saved · {LearningPolicy.EvaluateRating(simulationRating).Action}";
+    });
+
+    private Task Import(ProductionJob job) => Run(async () =>
+    {
+        if (job.ArtifactPath is null || job.Status != ProductionJobStatus.Completed)
+        {
+            throw new InvalidOperationException("The selected game has no completed artifact.");
+        }
+        var snapshot = await Studio.ReadAsync();
+        var id = $"production-{job.Id}";
+        if (snapshot.Versions.Any(version => version.Id == id))
+        {
+            status = "This result is already saved.";
+            return;
+        }
+        var content = await File.ReadAllTextAsync(job.ArtifactPath);
+        var validated = ArcadeSpecs.Validate(content);
+        if (validated.GameId != job.GameId)
+        {
+            throw new InvalidDataException("The queue artifact does not match the game.");
+        }
+        var parent = snapshot.Versions.FirstOrDefault(version => version.GameId == job.GameId && version.ParentId is null);
+        if (parent is not null)
+        {
+            Journal.SaveProfile(GameProfiles.ForGame(parent.GameId, parent.Id));
+        }
+        await Library.SaveVersionAsync(new GameVersion(id, job.GameId, $"{job.GameId} · seed {job.Seed}",
+            validated.Json, parent?.Id, DateTimeOffset.UtcNow));
+        Journal.SaveProfile(GameProfiles.ForGame(job.GameId, id, parent?.Id));
+        status = "Saved a tagged local simulation to the library.";
+    });
+
+    private Task RefreshStatus() => Run(() => Task.CompletedTask);
+
+    private Task StartBatch() => Run(async () =>
+    {
+        if (batchMinutes is < 1 or > 480)
+        {
+            throw new ArgumentOutOfRangeException(nameof(batchMinutes), "Choose a deadline between 1 and 480 minutes.");
+        }
+        await Queue.StartBatchAsync(mode, DateTimeOffset.UtcNow.AddMinutes(batchMinutes), batchMaximumJobs, pauseOnBattery: false);
+        status = "Local batch started.";
+    });
+
+    private Task Resume() => Run(async () =>
+    {
+        await Queue.ResumeAsync(mode);
+        status = "Queue resumed. Select Run one job to dispatch.";
+    });
+
+    private Task Enqueue() => Run(async () =>
+    {
+        await Queue.EnqueueAsync(Guid.NewGuid().ToString("N"), game, seed, approve);
+        status = "Simulation queued.";
+    });
+
+    private Task Approve(string id) => Run(async () =>
+    {
+        await Queue.ApproveAsync(id);
+        status = "Simulation approved.";
+    });
+
+    private Task Step() => Run(async () =>
+    {
+        var decision = Resources.Check();
+        var context = new ProductionStepContext(PauseReason: decision.CanDispatch ? null : decision.Detail);
+        var result = await Queue.StepAsync(context, manualOnly: true);
+        if (result.Status == ProductionStepStatus.Failed && result.Job is { } failed)
+        {
+            Journal.RecordFailure(new FailedIdea(failed.Id, $"{failed.GameId} seed {failed.Seed}", result.Reason, DateTimeOffset.UtcNow));
+        }
+        status = result.Reason;
+    });
+
+    private async Task Run(Func<Task> action)
+    {
+        if (busy) return;
+        busy = true;
+        try { await action(); await Refresh(); }
+        catch (Exception error) when (error is ArgumentException or IOException or InvalidOperationException or InvalidDataException)
+        {
+            status = error.Message;
+        }
+        finally { busy = false; }
+    }
+}

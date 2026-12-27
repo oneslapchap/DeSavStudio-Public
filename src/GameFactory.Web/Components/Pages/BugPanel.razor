@@ -1,0 +1,214 @@
+@inject IStudio Studio
+
+<section class="bugs" aria-labelledby="bugs-title">
+    <div class="bug-heading">
+        <h3 id="bugs-title">Bug reports</h3>
+        <button type="button" class="action secondary" disabled="@Blocked" aria-controls="bug-editor"
+                aria-expanded="@editing.ToString().ToLowerInvariant()" @onclick="ToggleEditor">Fix a bug</button>
+    </div>
+    <div id="bug-editor">
+        @if (editing)
+        {
+            <form @onsubmit="SaveAsync" @onsubmit:preventDefault aria-describedby="bug-privacy" autocomplete="off">
+                <p class="source">Reporting a problem in <strong>@Version.Name</strong></p>
+                <p class="field-help" id="bug-privacy">Leave out passwords, tokens and other secrets. Reports stay private in your Library.
+                    Codex sees a report only after you approve the request. Each field allows up to 400 characters.</p>
+                <label for="bug-actual">What went wrong?</label>
+                <textarea id="bug-actual" rows="2" required maxlength="400" disabled="@Blocked" @bind="actual" @bind:event="oninput" />
+                <label for="bug-expected">What should happen?</label>
+                <textarea id="bug-expected" rows="2" required maxlength="400" disabled="@Blocked" @bind="expected" @bind:event="oninput" />
+                <label for="bug-steps">Steps to reproduce <span class="optional">Optional</span></label>
+                <textarea id="bug-steps" rows="3" maxlength="400" disabled="@Blocked" @bind="steps" @bind:event="oninput" />
+                <p class="field-help">Optional replay · Record up to 60 seconds of in-game controls. Close the game after reproducing the issue. The recording stays on this computer.</p>
+                <div class="button-row">
+                    <button type="button" class="action secondary" disabled="@Blocked" @onclick="RecordAsync">@(recording is null ? "Record a replay" : "Record again")</button>
+                    @if (recording is not null)
+                    {
+                        <button type="button" class="action secondary" disabled="@Blocked" @onclick="() => recording = null">Detach replay</button>
+                    }
+                </div>
+                <div class="button-row">
+                    <button class="action primary" type="submit" disabled="@Blocked">Save bug report</button>
+                    <button class="action secondary" type="button" disabled="@Blocked" @onclick="ToggleEditor">Cancel</button>
+                </div>
+            </form>
+        }
+    </div>
+    @if (error is not null)
+    {
+        <p role="alert">@error</p>
+    }
+    else if (notice is not null)
+    {
+        <p role="status">@notice</p>
+    }
+    @if (editing || reports.Length > 0)
+    {
+        <p class="field-help">Codex can suggest a candidate that changes game data. Runtime bugs need a developer.</p>
+    }
+    @foreach (var report in reports)
+    {
+        var retest = report.Status == "Retest";
+        var source = versions[report.SourceVersionId];
+        var candidate = report.CandidateVersionId is { } id ? versions.GetValueOrDefault(id) : null;
+        <details @key="report.Id" open="@(retest || report.Id == savedId)">
+            <summary>
+                <span class="state @(retest ? "retest" : "")">@report.Status</span>
+                <span>@Preview(report.Actual)</span>
+            </summary>
+            <div class="report">
+                <p class="source">Reported @report.Created.ToLocalTime().ToString("dd MMM yyyy, HH:mm")</p>
+                <div class="versions">
+                    <a href="@VersionUrl(source.Id)">Original · @source.Name</a>
+                    @if (candidate is not null)
+                    {
+                        <a href="@VersionUrl(candidate.Id)">Candidate · @candidate.Name</a>
+                    }
+                </div>
+                <dl>
+                    <dt>What went wrong</dt>
+                    <dd>@report.Actual</dd>
+                    <dt>Expected result</dt>
+                    <dd>@report.Expected</dd>
+                    @if (!string.IsNullOrWhiteSpace(report.Steps))
+                    {
+                        <dt>Steps to reproduce</dt>
+                        <dd>@report.Steps</dd>
+                    }
+                </dl>
+                @if (report.ReplayId is not null && (source.Id == Version.Id || candidate?.Id == Version.Id))
+                {
+                    <button type="button" class="action secondary" disabled="@Blocked" @onclick="() => PlayReplayAsync(report)">Play recorded inputs</button>
+                    <p class="field-help">Timing and saved progress may change the result. Check the original steps as well.</p>
+                }
+                @if (report.Status is "Open" or "Still happening")
+                {
+                    <a class="action secondary" href="@FixUrl(report)">@(report.Status == "Open" ? "Prepare a fix" : "Retry the fix")</a>
+                }
+                else if (retest)
+                {
+                    @if (candidate?.Id == Version.Id)
+                    {
+                        <p class="field-help">Play this candidate and repeat the steps. Did the result match what you expected?</p>
+                        <div class="button-row">
+                            <button type="button" class="action primary" disabled="@Blocked" @onclick="() => RetestAsync(report, true)">Fixed</button>
+                            <button type="button" class="action secondary" disabled="@Blocked" @onclick="() => RetestAsync(report, false)">Still happening</button>
+                        </div>
+                    }
+                    else
+                    {
+                        <p class="field-help">Open the candidate above, replay the steps and record the result there.</p>
+                    }
+                }
+            </div>
+        </details>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public GameVersion Version { get; set; } = default!;
+    [Parameter, EditorRequired] public LibrarySnapshot Snapshot { get; set; } = default!;
+    [Parameter] public bool Busy { get; set; }
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    private Dictionary<string, GameVersion> versions = [];
+    private BugReport[] reports = [];
+    private string? selectedId, savedId, notice, error, recording;
+    private string actual = "", expected = "", steps = "";
+    private bool editing, saving;
+    private bool Blocked => Busy || saving;
+
+    protected override void OnParametersSet()
+    {
+        if (selectedId != Version.Id)
+        {
+            selectedId = Version.Id;
+            editing = false;
+            actual = expected = steps = "";
+            savedId = notice = error = recording = null;
+        }
+        versions = Snapshot.Versions.Where(v => v.GameId == Version.GameId).ToDictionary(v => v.Id);
+        reports = Snapshot.BugReports.Where(r => versions.ContainsKey(r.SourceVersionId))
+            .OrderByDescending(r => r.Status == "Retest" && r.CandidateVersionId == Version.Id)
+            .ThenByDescending(r => r.Status == "Retest").ThenBy(r => r.Status == "Fixed")
+            .ThenByDescending(r => r.Created).ToArray();
+    }
+
+    private static string Preview(string text) => text.Length <= 76 ? text : text[..75] + "…";
+    private static string VersionUrl(string id) => $"/?version={Uri.EscapeDataString(id)}#game-details";
+    private static string FixUrl(BugReport report) =>
+        $"/codex-production?upgrade={Uri.EscapeDataString(report.SourceVersionId)}&bug={Uri.EscapeDataString(report.Id)}";
+
+    private void ToggleEditor()
+    {
+        editing = !editing;
+        notice = error = null;
+        if (!editing)
+        {
+            actual = expected = steps = "";
+            recording = null;
+        }
+    }
+
+    private Task RecordAsync() => UpdateAsync(async () =>
+    {
+        recording = await Studio.RecordReplayAsync(Version.Id);
+    }, "Perform the steps and close the game. Your saved report will include this replay.", false);
+
+    private Task PlayReplayAsync(BugReport report) => UpdateAsync(
+        () => Studio.PlayReplayAsync(report.Id, Version.Id), "Replaying the recorded controls.", false);
+
+    private async Task SaveAsync()
+    {
+        if (!editing || Blocked) return;
+        if (string.IsNullOrWhiteSpace(actual) || string.IsNullOrWhiteSpace(expected))
+        {
+            error = "Describe what went wrong and what should happen.";
+            return;
+        }
+        var source = Version.Id;
+        await UpdateAsync(async () =>
+        {
+            var report = await Studio.ReportBugAsync(source, actual.Trim(), expected.Trim(), steps.Trim(), recording);
+            if (source != Version.Id) return;
+            recording = null;
+            savedId = report.Id;
+            editing = false;
+            actual = expected = steps = "";
+        }, "Bug report saved in your Library.");
+    }
+
+    private Task RetestAsync(BugReport report, bool fixedIt)
+    {
+        if (Blocked || report.Status != "Retest" || report.CandidateVersionId != Version.Id)
+            return Task.CompletedTask;
+        var candidate = Version.Id;
+        return UpdateAsync(() => Studio.RetestBugAsync(report.Id, candidate, fixedIt), "Retest result saved.");
+    }
+
+    private async Task UpdateAsync(Func<Task> update, string confirmation, bool refresh = true)
+    {
+        var selected = Version.Id;
+        saving = true;
+        error = notice = null;
+        var saved = false;
+        try
+        {
+            await update();
+            saved = true;
+            if (refresh) await OnChanged.InvokeAsync();
+            if (selected == Version.Id) notice = confirmation;
+        }
+        catch (InvalidOperationException failure) when (!saved)
+        {
+            if (selected == Version.Id) error = failure.Message;
+        }
+        catch (Exception)
+        {
+            if (selected == Version.Id)
+                error = saved ? "Saved. Reload the Library to see the update."
+                    : "Could not save this update. Check your report and the selected version, then try again.";
+        }
+        finally { saving = false; }
+    }
+}

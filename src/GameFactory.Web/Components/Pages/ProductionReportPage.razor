@@ -1,0 +1,152 @@
+@page "/production-report/{VersionId}"
+@using GameFactory.Core
+@inject IGameLibrary Library
+@inject ProductionReview Review
+@implements IDisposable
+
+<PageTitle>Production report · DeSav Studio</PageTitle>
+<div class="studio-shell">
+    <header class="studio-top">
+        <a class="wordmark" href="/">DeSav Studio</a>
+        <nav class="studio-nav"><a href="/">Library</a><a href="/tools">Tool registry</a></nav>
+    </header>
+    <main class="studio-content">
+        <p class="eyebrow">@(version?.Name ?? "Saved version")</p>
+        <div class="section-header">
+            <h1>Production report</h1>
+            @if (version is not null)
+            {
+                <button class="action secondary" disabled="@busy" @onclick="Inspect">@(busy ? "Inspecting…" : "Run local inspection")</button>
+            }
+        </div>
+        @if (error != null) { <p role="alert">@error</p> }
+        @if (version != null)
+        {
+            <p><code>@version.Id</code> · @version.Created.ToLocalTime().ToString("g")</p>
+            @if (report is null)
+            {
+                <p role="status">@(Review.Pending(version) ? "Inspection queued. This page will refresh automatically." : "No local evidence yet. Run an inspection to review this version.")</p>
+            }
+            else
+            {
+                <section class="panel">
+                    <p class="eyebrow">@report.Plan.Genre · @report.Plan.Target · @report.Plan.Tier</p>
+                    <h2>@report.Status</h2>
+                    <p>@report.Plan.Art · @report.Plan.Model</p>
+                    <p>@string.Join(" · ",report.Plan.Checks)</p>
+                    <p>@report.Created.ToLocalTime().ToString("g") · @(report.CommerciallyReady ? "Commercial checks passed" : "Commercial approval blocked")</p>
+                </section>
+                @if (visual is not null)
+                {
+                    <h2>Rendered gameplay</h2>
+                    <p>@visual.Summary · Contrast @visual.Contrast.ToString("P1") · Mean @(visual.MeanVolumeDb?.ToString("0.0") ?? "—") dBFS · Peak @(visual.PeakVolumeDb?.ToString("0.0") ?? "—") dBFS</p>
+                    <div class="review-stills">
+                    @for (int i=0; i < visual.Screenshots.Length; i++)
+                    {
+                        <a href="@Media(i)" target="_blank"><img alt="Gameplay frame @(i+1)" src="@Media(i)" /></a>
+                    }
+                    </div>
+                    @if (visual.Recording is not null)
+                    {
+                        <details><summary>Watch the recording with game audio</summary>
+                            <video controls playsinline preload="none" src="@Media(3)" class="review-movie"></video>
+                        </details>
+                    }
+                }
+                else if (report.VisualSummary != null) { <p role="alert">Rendered files are missing or changed. Run local inspection again.</p> }
+                <div class="detail-grid">
+                    <section class="panel">
+                        <h2>What changed</h2>
+                        <ul>@foreach(var item in report.Improvements) { <li>@item</li> }</ul>
+                        <h3>Assets</h3>
+                        <ul>@foreach(var item in report.Assets) { <li class="asset-evidence">@item</li> }</ul>
+                        <h3>Gameplay tests</h3>
+                        <ul>@foreach(var item in report.Rounds)
+                            { <li>@item.Mode · @item.Status @(item.Target > 0 ? $"· {item.Score}/{item.Target} · {item.Seconds:0.0} s" : "")</li> }
+                        </ul>
+                    </section>
+                    <section class="panel">
+                        <h2>Remaining weaknesses</h2>
+                        @if (report.Weaknesses.Length == 0) { <p>No issues detected in these samples. Review the full game on its target device.</p> }
+                        <ul>@foreach(var item in report.Weaknesses) { <li>@item</li> }</ul>
+                        <h3>Required for release</h3>
+                        <ul>@foreach(var item in report.Outstanding) { <li>@item</li> }</ul>
+                    </section>
+                </div>
+            }
+            @if (costs != null)
+            {
+                <h2>Tool activity</h2>
+                <p>External API charges and holds · Game @Money(costs.GameCents) / @Money(costs.Limits.PerGameCents) · Today @Money(costs.DailyCents) / @Money(costs.Limits.DailyCents) · Month @Money(costs.MonthlyCents) / @Money(costs.Limits.MonthlyCents)</p>
+                <p>Local operations and approved attempts for this version, including discarded trials. Subscription requests can use your allowance.</p>
+                <div class="studio-table"><table>
+                    <thead><tr><th>Local time</th><th>Tool</th><th>Output</th><th>Units</th><th>Duration</th><th>Extra cost</th></tr></thead>
+                    <tbody>@foreach (var run in runs)
+                    {
+                        <tr><td>@run.CreatedUtc.ToLocalTime().ToString("T")</td><td>@run.Tool</td><td>@run.OutputLabel</td><td>@run.Units</td>
+                        <td>@run.Duration.TotalMilliseconds.ToString("N0") ms</td><td>@(run.CostCents is { } cost ? Money(cost) : "Pending")</td></tr>
+                    }</tbody>
+                </table></div>
+            }
+        }
+    </main>
+</div>
+
+@code {
+    [Parameter] public string VersionId { get; set; } = "";
+    private GameVersion? version, parent;
+    private ProductionReport? report;
+    private VisualReport? visual;
+    private ToolSpendSummary? costs;
+    private IReadOnlyList<ToolSpendEntry> runs = [];
+    private readonly CancellationTokenSource stop = new();
+    private string? error;
+    private bool busy;
+    private static string Money(long amount) => $"€{amount/100m:0.00}";
+    private string Media(int index) => $"/review-media/{Uri.EscapeDataString(VersionId)}/{index}?at={visual?.Created.UtcTicks}";
+    protected override async Task OnParametersSetAsync()
+    {
+        var snapshot = await Library.ReadAsync();
+        version = snapshot.VisibleVersions.FirstOrDefault(v => v.Id == VersionId);
+        if (version == null) { error = "This version is unavailable."; return; }
+        parent = snapshot.VisibleVersions.FirstOrDefault(v => v.Id == version.ParentId && v.GameId == version.GameId);
+        Load();
+    }
+    private void Load()
+    {
+        if (version == null) return;
+        report = Review.Last(version);
+        visual = Review.Visuals(version);
+        runs = Review.Ledger.List(version.GameId,1000,version.Id);
+        costs = Review.Ledger.Summary(version.GameId);
+    }
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try
+        {
+            while (version != null && Review.Pending(version))
+            {
+                await Task.Delay(2500,stop.Token);
+                Load();
+                StateHasChanged();
+            }
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+    }
+    private async Task Inspect()
+    {
+        if (busy || version is null) return;
+        busy = true;
+        error = null;
+        try
+        {
+            await Review.Inspect(version,parent,stop.Token,force:true);
+            Load();
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        catch (Exception) { error = "Inspection failed. Check Tools and local storage, then retry."; }
+        finally { busy = false; }
+    }
+    public void Dispose() => stop.Cancel();
+}

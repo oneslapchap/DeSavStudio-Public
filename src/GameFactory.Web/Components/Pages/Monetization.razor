@@ -1,0 +1,54 @@
+@page "/monetization"
+@using GameFactory.Monetization
+
+<PageTitle>Advertising · DeSav Studio</PageTitle>
+<div class="studio-shell">
+    <header class="studio-top">
+        <a class="wordmark" href="/">DeSav Studio</a>
+        <span class="local-status">Ads OFF</span>
+    </header>
+    <main class="studio-content">
+        <div class="section-header"><div><h1>Advertising</h1><p>Game builds contain no advertising SDK and start with advertising OFF.</p></div></div>
+        @if (Development)
+        {
+            <section class="panel">
+                <h2>Local reward simulation</h2>
+                <label class="check-row"><input type="checkbox" @bind="testEnabled" /> Enable TEST for this page</label>
+                <label class="check-row"><input type="checkbox" @bind="fixtureConsent" /> Simulate consent granted</label>
+                <label class="check-row"><input type="checkbox" @bind="firstSession" /> Simulate first session</label>
+                <label class="check-row"><input type="checkbox" @bind="hasNoAds" /> Simulate no-ads entitlement</label>
+                <button class="action primary" @onclick="Simulate">Simulate reward</button>
+                <p role="status">@status</p>
+            </section>
+        }
+    </main>
+</div>
+
+@code {
+#if DEBUG
+    private static bool Development => true;
+#else
+    private static bool Development => false;
+#endif
+
+    private bool testEnabled;
+    private bool fixtureConsent;
+    private bool firstSession = true;
+    private bool hasNoAds;
+    private string status = "OFF · no requests";
+    private readonly AdSession session = new(new LocalFixture(), TimeProvider.System, Development);
+
+    private async Task Simulate()
+    {
+        session.Update(new AdSettings(testEnabled ? AdMode.Test : AdMode.Off, testEnabled, testEnabled,
+            Development, fixtureConsent, firstSession, hasNoAds));
+        var result = await session.ShowAsync(AdPlacement.Rewarded, naturalBreak: true);
+        status = $"{session.EffectiveMode.ToString().ToUpperInvariant()} · {result.Reason} Rewards: {result.Amount}.";
+    }
+
+    private sealed class LocalFixture : IAdSimulator
+    {
+        public Task<AdReport> ShowAsync(Guid impressionId, AdPlacement placement, CancellationToken cancellationToken) =>
+            Task.FromResult(new AdReport(AdOutcome.Completed, impressionId));
+    }
+}

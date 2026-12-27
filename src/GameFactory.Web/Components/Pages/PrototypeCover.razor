@@ -1,0 +1,98 @@
+@using GameFactory.Core
+
+<span class="cover prototype-art @Game.Design.Theme" style="--spark: @Game.Design.Accent" aria-hidden="true">
+    <svg viewBox="0 0 320 180" fill="none" stroke-linecap="round" stroke-linejoin="round">
+        <path stroke="white" opacity=".55" stroke-width="2" d="M37 73h6m-3 -3v6M271 129h8m-4 -4v8M243 30h5m-2.5 -2.5v5" />
+        <path stroke="white" stroke-width="3" opacity=".3" d="M60 129h.1M281 64h.1M97 27h.1M16 99h.1M229 156h.1M190 13h.1" />
+        @switch (Game.Design.Mechanic)
+        {
+            case "race":
+                <circle cx="221" cy="50" r="31" fill="#ffda91" />
+                <path d="M75 180L161 52H193L305 180Z" fill="#10152e" opacity=".8" />
+                <path d="M75 180L161 52M193 52L305 180" stroke="white" stroke-width="4" />
+                <path d="M175 66L196 180" stroke="white" stroke-width="4" stroke-dasharray="14 14" />
+                <g transform="rotate(-8 144 105)">
+                    <path d="M83 146v-28h118v28h-20v-12h-79v12Z" fill="#151331" />
+                    <path d="M82 130v-24l16-9 13-27h62l13 27 16 9v24Z" fill="currentColor" />
+                    <path d="M108 97l9-21h50l9 21Z" fill="#1e2544" />
+                    <path d="M91 111h24m54 0h24" stroke="white" stroke-width="7" />
+                </g>
+                break;
+            case "sail":
+                <circle cx="224" cy="51" r="26" fill="#ffda91" />
+                <path d="M56 126Q82 109 122 128T201 125T277 127M29 145Q64 132 102 147T181 144T251 149" stroke="white" opacity=".58" stroke-width="4" />
+                <path d="M162 26v83H93Q140 73 162 26Z" fill="white" />
+                <path d="M172 43q23 46 62 65h-62Z" fill="currentColor" />
+                <path d="M86 113h151l-16 17H108Z" fill="#fff3d4" />
+                break;
+            case "expedition":
+                <circle cx="218" cy="53" r="30" fill="#ffda91" />
+                <path d="M23 148L94 42l46 63 42-46 93 89Z" fill="currentColor" opacity=".8" />
+                <path d="M74 72l20-30 20 28-17-7-8 9-5-7Z" fill="white" />
+                <path d="M65 150Q84 98 133 127T220 113" stroke="white" stroke-width="3" stroke-dasharray="4 7" />
+                <path d="M199 124V53l40 12-40 16" stroke="#fff4e3" stroke-width="4" fill="#fb655f" />
+                break;
+            case "orbit":
+                <g transform="rotate(-24 160 90)">
+                    <ellipse cx="160" cy="90" rx="96" ry="38" stroke="white" opacity=".55" stroke-width="2" />
+                    <circle cx="160" cy="90" r="52" fill="currentColor" />
+                    <path d="M109 78Q160 104 211 78M112 108Q160 131 208 108" stroke="#151331" opacity=".24" stroke-width="12" />
+                    <path d="M64 90a96 38 0 0 0 192 0" stroke="white" stroke-width="4" />
+                    <circle cx="231" cy="64" r="10" fill="white" />
+                </g>
+                break;
+            case "stack":
+                <g fill="currentColor">
+                    <rect x="85" y="130" width="145" height="22" rx="5" opacity=".45" />
+                    <rect x="102" y="104" width="128" height="22" rx="5" opacity=".7" />
+                    <rect x="102" y="78" width="108" height="22" rx="5" />
+                    <rect x="129" y="26" width="108" height="22" rx="5" fill="white" />
+                </g>
+                <path d="M129 53v19M237 53v19" stroke="white" stroke-dasharray="2 5" stroke-width="2" />
+                break;
+            case "sling":
+                <path d="M60 86l32 32 19 -38M92 118l7 33" stroke="currentColor" stroke-width="11" />
+                <path d="M60 86l13 24 38 -30" stroke="white" stroke-width="3" />
+                <path d="M80 99Q174 -52 243 116" stroke="white" stroke-width="4" stroke-dasharray="1 11" />
+                <circle cx="73" cy="110" r="11" fill="white" />
+                <circle cx="243" cy="116" r="25" fill="currentColor" />
+                <circle cx="243" cy="116" r="13" stroke="white" stroke-width="5" />
+                break;
+            case "echo":
+                <g stroke="currentColor" stroke-width="4">
+                    <circle cx="120" cy="55" r="26" fill="currentColor" />
+                    <path d="M203 27l30 53h-60Z" />
+                    <rect x="97" y="103" width="47" height="47" rx="6" />
+                    <path d="M203 96l31 31 -31 31 -31 -31Z" />
+                </g>
+                <circle cx="120" cy="55" r="36" stroke="white" stroke-width="2" opacity=".75" />
+                break;
+            case "glide":
+                <path fill="currentColor" opacity=".5" d="M65 0h22v42L76 54 65 42ZM65 135l11 -12 11 12v45H65ZM238 0h24v75l-12 12 -12 -12ZM238 154l12 -12 12 12v26h-24Z" />
+                <path d="M78 104Q104 126 152 94" stroke="white" stroke-width="3" stroke-dasharray="2 8" />
+                <path fill="white" d="M112 69l96 -20 -53 69 -8 -29Z" />
+                <path fill="currentColor" d="M147 89l61 -40 -46 53 -7 16Z" />
+                break;
+            case "deflect":
+                <path stroke="currentColor" stroke-width="15" d="M80 40h36m14 0h36m64 0h22M80 60h36m63 0h36m15 0h22M130 151h78" />
+                <path d="M83 69l89 67 52 -53" stroke="white" stroke-dasharray="2 7" stroke-width="3" />
+                <circle cx="200" cy="107" r="10" fill="white" />
+                break;
+            case "harvest":
+                <path d="M97 129Q183 153 197 84T255 65" stroke="white" stroke-width="3" stroke-dasharray="2 8" />
+                <path fill="currentColor" d="M120 32l7 19 18 7 -18 7 -7 19 -7 -19 -18 -7 18 -7ZM221 103l6 14 14 6 -14 6 -6 14 -6 -14 -14 -6 14 -6ZM178 58l5 13 13 5 -13 5 -5 13 -5 -13 -13 -5 13 -5Z" />
+                <circle cx="87" cy="124" r="15" fill="white" />
+                <path d="M80 123h1M92 123h1" stroke="#151331" stroke-width="5" />
+                break;
+            case "switch":
+                <path d="M82 166l39 -150M135 166l12 -150M185 166l-12 -150M238 166l-39 -150" stroke="white" opacity=".44" stroke-width="2" />
+                <path d="M99 100h32l-5 25H91ZM151 46h18l1 14h-20ZM184 66h23l6 18h-27Z" fill="currentColor" />
+                <path d="M146 147h28l-14 -36Z" fill="white" />
+                break;
+        }
+    </svg>
+</span>
+
+@code {
+    [Parameter, EditorRequired] public PrototypeGame Game { get; set; } = default!;
+}

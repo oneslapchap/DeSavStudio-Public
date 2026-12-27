@@ -1,0 +1,126 @@
+@namespace GameFactory.Web.Components.Editor
+@using Microsoft.AspNetCore.Components
+@using Microsoft.AspNetCore.Components.Web
+
+<section class="level-editor" aria-label="Level editor" aria-busy="@busy">
+    <header class="editor-heading">
+        <h2>Level editor</h2>
+        @if (savedPreview is not null && saved is not null)
+        {
+            <p>@saved.Name · Seed @savedPreview.Seed</p>
+        }
+    </header>
+
+    @if (savedPreview is not null && history is not null)
+    {
+        var preview = savedPreview with { Value = history.Value };
+        <div class="editor-grid">
+            <div class="editor-preview">
+                <label for="@controlId">
+                    @preview.ControlLabel <output for="@controlId">@preview.ValueLabel</output>
+                </label>
+                <input id="@controlId" type="range" min="@preview.Minimum" max="@preview.Maximum" step="1"
+                       value="@history.Value" aria-valuetext="@preview.ValueLabel" disabled="@busy"
+                       @oninput="PreviewValue" @onchange="CommitValue" />
+
+                @if (preview.IsOrchard)
+                {
+                    <div class="orchard-plot" role="img"
+                         aria-label="@($"Flower heights from top: {string.Join(", ", preview.Flowers)} percent.")">
+                        @foreach (int height in preview.Flowers)
+                        {
+                            <div class="orchard-lane"><span style="--level-y:@(height)%"></span></div>
+                        }
+                    </div>
+                    <div class="orchard-timeline" role="img"
+                         aria-label="@($"Shadow warning at {preview.Value - 1} seconds. Moth lost at {preview.Value} seconds.")">
+                        <span class="orchard-safe" style="--level-duration:@(preview.Value - 1)"></span>
+                        <span class="orchard-warning"></span>
+                        <span class="orchard-rest" style="--level-duration:@(7 - preview.Value)"></span>
+                    </div>
+                    <p>Warning at @(preview.Value - 1) s · Moth lost at @preview.Value s · Wind changes every @preview.WindInterval s</p>
+                }
+                else if (preview.GameId == "tidal-post")
+                {
+                    <ol class="tide-preview" aria-label="Crossing deadlines">
+                        @foreach (var entry in preview.TideSchedule)
+                        {
+                            <li>
+                                <span>@entry.Crossing</span>
+                                <meter min="0" max="26" value="@entry.Closes" aria-label="@entry.Crossing"></meter>
+                                <span>@entry.Closes s</span>
+                            </li>
+                        }
+                    </ol>
+                }
+                else if (preview.GameId == "lantern-relay")
+                {
+                    <p>First target @(preview.Seed % 3 + 1) · Starting beam @((preview.Seed % 3 + preview.Value) % 3 + 1) · Two charges · Eight turns</p>
+                }
+                else
+                {
+                    <div class="tank-preview" aria-label="Tank goals">
+                        <div>
+                            <meter min="0" max="4" value="@preview.TankGoals.First" aria-label="Left tank goal"></meter>
+                            Left tank · @preview.TankGoals.First drops
+                        </div>
+                        <div>
+                            <meter min="0" max="4" value="@preview.TankGoals.Second" aria-label="Right tank goal"></meter>
+                            Right tank · @preview.TankGoals.Second drops
+                        </div>
+                    </div>
+                }
+
+                <p class="editor-state">
+                    @if (HasChanges)
+                    {
+                        <span>Unsaved preview · @savedPreview.ValueLabel → @preview.ValueLabel</span>
+                    }
+                    else
+                    {
+                        <span>Saved setting · @savedPreview.ValueLabel</span>
+                    }
+                </p>
+                <div class="editor-actions">
+                    <button type="button" disabled="@(busy || !history.CanUndo)" @onclick="Undo">Undo</button>
+                    <button type="button" disabled="@(busy || !HasChanges)" @onclick="ForkAsync">Save as variant</button>
+                    <button type="button" disabled="@busy" @onclick="LaunchSavedAsync">Play saved version</button>
+                </div>
+            </div>
+
+            <div class="editor-history">
+                @if (originalPreview is not null && original is not null)
+                {
+                    <h3>Original version</h3>
+                    <dl>
+                        <div><dt>Version</dt><dd>@original.Name</dd></div>
+                        <div><dt>Seed</dt><dd>@originalPreview.Seed</dd></div>
+                        <div><dt>@originalPreview.ControlLabel</dt><dd>@originalPreview.ValueLabel</dd></div>
+                    </dl>
+                    @if (original.Id != saved?.Id)
+                    {
+                        <div class="editor-actions">
+                            <button type="button" disabled="@busy" @onclick="RestoreAsync">Restore original as a new version</button>
+                            <button type="button" disabled="@busy" @onclick="LaunchOriginalAsync">Play original</button>
+                        </div>
+                    }
+                }
+                <label for="@ideaId">Level change idea</label>
+                <textarea id="@ideaId" rows="3" maxlength="800" @bind="idea" @bind:event="oninput" disabled="@busy"></textarea>
+                <button type="button" disabled="@(busy || string.IsNullOrWhiteSpace(idea))" @onclick="DraftAsync">Save draft for review</button>
+            </div>
+        </div>
+    }
+    else if (busy)
+    {
+        <p>Loading level settings…</p>
+    }
+    @if (!string.IsNullOrEmpty(error))
+    {
+        <p class="editor-error" role="alert">@error</p>
+    }
+    @if (!string.IsNullOrEmpty(status))
+    {
+        <p class="editor-status" role="status">@status</p>
+    }
+</section>

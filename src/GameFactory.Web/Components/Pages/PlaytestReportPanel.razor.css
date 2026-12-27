@@ -1,0 +1,10 @@
+.coverage { margin: 18px 0; border-top: 1px solid var(--line); padding-top: 14px; }
+summary { cursor: pointer; font-weight: 700; }
+summary span { margin-left: .5em; font-weight: 600; }
+.passed { color: var(--accent); }
+.attention { color: #ffcd8b; }
+.test-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.test-actions button { min-height: 44px; flex: 1 1 auto; }
+.checks { margin: .5rem 0 1rem; padding: 0; }
+.checks li { display: flex; flex-wrap: wrap; gap: .75rem; align-items: baseline; padding: .5rem 0; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.checks strong { margin-right: auto; }

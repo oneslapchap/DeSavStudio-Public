@@ -1,0 +1,1069 @@
+@page "/"
+@using System.Text.Json.Nodes
+@using GameFactory.Core
+@using GameFactory.Repositories
+@using GameFactory.Web.Components.Editor
+@using Microsoft.Extensions.DependencyInjection
+@inject IServiceProvider Services
+@inject IStudio Studio
+@inject Microsoft.Extensions.Logging.ILogger<Home> Logger
+@implements IAsyncDisposable
+
+<PageTitle>@(snapshot?.Settings.StudioName ?? "DeSav Studio")</PageTitle>
+
+<div class="studio-shell">
+    <header class="studio-top">
+        <a class="wordmark" href="#library"><span class="brand-mark" aria-hidden="true">✦</span><span>@(snapshot?.Settings.StudioName ?? "DeSav Studio")</span></a>
+        <nav class="studio-nav" aria-label="Studio">
+            <a href="#library">Library</a>
+            <a href="#trash">Trash</a>
+            <a href="/production">Production</a>
+            <a href="/codex-production">Create game</a>
+            <a href="/demos">3D demos</a>
+            <a href="#settings">Settings</a>
+            <a href="/tools">Tools</a>
+            <a href="/routing">Routing</a>
+            <a href="/monetization">Ads</a>
+        </nav>
+        <span class="local-status"><span aria-hidden="true"></span> Local workspace</span>
+    </header>
+
+    <main class="studio-content">
+        @if (snapshot is null)
+        {
+            <h1>Game library</h1>
+            @if (message is not null)
+            {
+                <p role="alert">@message</p>
+                <button class="action secondary" @onclick="InitializeAsync">Retry</button>
+            }
+            else
+            {
+                <p role="status">Loading your local library…</p>
+            }
+        }
+        else
+        {
+            <section id="library" aria-labelledby="library-title">
+                <div class="section-header library-header">
+                    <div><p class="eyebrow">@snapshot.Settings.Publisher</p><h1 id="library-title">Game library</h1></div>
+                    <div class="studio-metrics" aria-label="Library statistics">
+                        <div><strong>@libraryGames.Count</strong><span>Games</span></div>
+                        <div><strong>@visibleVersions.Count</strong><span>Versions</span></div>
+                        <div><strong>@reviewCount</strong><span>Reviewed</span></div>
+                    </div>
+                </div>
+
+                @if (libraryGames.Count == 0)
+                {
+                    <p class="panel">Your Library is empty. <a href="/codex-production">Create a game</a> or restore one from <a href="#trash">Trash</a>.</p>
+                }
+                <div class="game-grid">
+                    @foreach (var game in libraryGames)
+                    {
+                        var preferred = preferredByGame.GetValueOrDefault(game.Key);
+                        var version = preferred ?? game.Last();
+                        var playLabel = preferred is null ? "Play" : "Play preferred";
+                        var active = selected?.GameId == game.Key;
+                        var info = Describe(version);
+                        <article @key="game.Key" class="game-card @(active ? "current" : "")">
+                            <button type="button" class="game-select" aria-pressed="@active.ToString().ToLowerInvariant()"
+                                    disabled="@busy" @onclick="() => OpenGameAsync(game.Key, info.Title)">
+                                @if (PrototypeGame.IsId(version.GameId))
+                                {
+                                    <PrototypeCover Game="@PrototypeGame.Read(version.Manifest)" />
+                                }
+                                else if (OriginalGame.IsId(version.GameId))
+                                {
+                                    var design = OriginalGame.Read(version.Manifest).Design;
+                                    <span class="cover puzzle-cover @design.Theme" aria-hidden="true">
+                                        <span class="puzzle-map" style="--columns: @design.Board[0].Length; --rows: @design.Board.Length">
+                                            @foreach (var tile in string.Concat(design.Board))
+                                            {
+                                                <i data-tile="@tile"></i>
+                                            }
+                                        </span>
+                                    </span>
+                                }
+                                else
+                                {
+                                    <span class="cover @game.Key" aria-hidden="true">
+                                        <span class="cover-art"><i></i><i></i><i></i></span>
+                                    </span>
+                                }
+                                <span class="card-name">@info.Title</span>
+                                <span class="card-kind">@info.Kind</span>
+                            </button>
+                            <div class="card-actions">
+                                <span>@game.Count() @(game.Count() == 1 ? "version" : "versions")</span>
+                                <button type="button" class="action primary card-play" disabled="@busy"
+                                        aria-label="@(preferred is null ? $"Play {info.Title}" : $"Play preferred version of {info.Title} · {preferred.Name}")"
+                                        @onclick="() => OpenGameAsync(game.Key, info.Title, play: true)">@playLabel</button>
+                            </div>
+                        </article>
+                    }
+                </div>
+
+                @if (repositories?.Enabled == true)
+                {
+                    var remoteGames = catalog.Where(game => !localGameIds.Contains(game.GameId)).ToArray();
+                    <section class="panel remote-library" aria-labelledby="remote-title">
+                        <div class="remote-row">
+                            <h3 id="remote-title">Available on GitHub</h3>
+                            <button type="button" class="action secondary" disabled="@(catalogLoading || busy)"
+                                    @onclick="LoadCatalogAsync">Refresh games</button>
+                        </div>
+                        @if (catalogLoading)
+                        {
+                            <p class="field-help" role="status">Checking your private game repositories…</p>
+                        }
+                        else if (catalogError is not null)
+                        {
+                            <p class="remote-error" role="alert">@catalogError The list may be out of date.</p>
+                        }
+                        else if (remoteGames.Length == 0)
+                        {
+                            <p class="field-help">No additional games found.</p>
+                        }
+                        @if (remoteGames.Length > 0)
+                        {
+                            <p class="field-help">Open a game to download and verify its saved versions on this computer.</p>
+                            <ul>
+                                @foreach (var game in remoteGames)
+                                {
+                                    <li class="remote-row" @key="game.RepositoryId">
+                                        <strong id="@($"remote-{game.RepositoryId}")">@game.Name</strong>
+                                        <button type="button" class="action secondary" disabled="@busy"
+                                                aria-describedby="@($"remote-{game.RepositoryId}")"
+                                                @onclick="() => OpenGameAsync(game.GameId, game.Name)">Open game</button>
+                                    </li>
+                                }
+                            </ul>
+                        }
+                    </section>
+                }
+
+                @if (selected is { } currentVersion)
+                {
+                    var gameInfo = Describe(selected);
+                    var original = OriginalGame.IsId(selected.GameId) ? OriginalGame.Read(selected.Manifest) : null;
+                    var puzzle = original?.Design;
+                    var prototype = PrototypeGame.IsId(selected.GameId) ? PrototypeGame.Read(selected.Manifest) : null;
+                    var platform = GamePlatform.Read(selected.Manifest);
+                    var nextRound = platform == GamePlatform.Web ? "T" : "Tab";
+                    var builtIn = ArcadeSpecs.Titles.Contains(selected.GameId);
+                    var levelCount = prototype is null ? GameCampaign.Count(selected.Manifest) : 0;
+                    var preferred = preferredByGame.GetValueOrDefault(selected.GameId);
+                    var parent = visibleVersions.FirstOrDefault(version => version.Id == selected.ParentId && version.GameId == selected.GameId);
+                    <div id="game-details" class="section-header detail-header">
+                        <div>
+                            <p class="eyebrow">Game details · @GamePlatform.Label(platform)</p>
+                            <h2>@gameInfo.Title</h2>
+                        </div>
+                        <button type="button" class="action secondary delete-game" disabled="@(busy || pendingDelete is not null)"
+                                aria-expanded="@((pendingDelete == selected.Id).ToString().ToLowerInvariant())"
+                                @onclick="() => RequestDelete(currentVersion)">Delete game</button>
+                    </div>
+                    @if (pendingDelete == selected.Id)
+                    {
+                        <section class="panel delete-confirmation" aria-labelledby="delete-title" @onkeydown="CancelOnEscape">
+                            <div role="alert">
+                                <h3 id="delete-title">Delete @gameInfo.Title?</h3>
+                                <p>All versions will move from this Library to Trash. Any existing repository stays on GitHub.
+                                    You can undo this in Trash and recover every saved version and review.</p>
+                                @if (HasUnsavedReview)
+                                {
+                                    <p>Cancel and save your review first if you want to keep your latest edits.</p>
+                                }
+                            </div>
+                            <div class="button-row">
+                                <button type="button" class="action secondary" @onclick="() => pendingDelete = null">Cancel</button>
+                                <button type="button" class="action secondary delete-game" disabled="@busy"
+                                        @onclick="() => ConfirmDeleteAsync(currentVersion)">Confirm delete</button>
+                            </div>
+                        </section>
+                    }
+                    <div class="detail-grid">
+                        <section class="panel versions-panel" aria-labelledby="versions-title">
+                            <h3 id="versions-title">Saved versions</h3>
+                            <ul class="version-list">
+                                @foreach (var version in VersionsForSelected)
+                                {
+                                    var current = version.Id == selected.Id;
+                                    <li>
+                                        <button class="version-row @(current ? "current" : "")" type="button"
+                                                disabled="@busy" aria-pressed="@current.ToString().ToLowerInvariant()" @onclick="() => SelectVersion(version, explicitChoice: true)">
+                                            <span>
+                                                <strong>@version.Name</strong>
+                                                <small>@VersionType(version) · @version.Created.ToLocalTime().ToString("dd MMM yyyy")</small>
+                                                @if (preferred?.Id == version.Id) { <small class="preferred-label">Preferred</small> }
+                                            </span>
+                                            <span aria-hidden="true">›</span>
+                                        </button>
+                                    </li>
+                                }
+                            </ul>
+
+                            <section class="version-preference" aria-labelledby="preference-title">
+                                @if (preferred is null)
+                                {
+                                    <h3 id="preference-title">Preferred version</h3>
+                                    <p class="field-help">Pin this version to open and play it from the game card, even after upgrades.</p>
+                                }
+                                else if (preferred.Id == currentVersion.Id)
+                                {
+                                    <h3 id="preference-title">This is your preferred version</h3>
+                                    <p class="field-help">The game card opens this version. Select another saved version to compare it.</p>
+                                }
+                                else
+                                {
+                                    <h3 id="preference-title">Compare with preferred</h3>
+                                    <dl class="version-pair">
+                                        <div><dt>Preferred</dt><dd>@preferred.Name</dd></div>
+                                        <div><dt>Selected</dt><dd>@currentVersion.Name</dd></div>
+                                    </dl>
+                                    <details class="version-identity">
+                                        <summary>Version IDs</summary>
+                                        <p>Preferred · <code>@preferred.Id</code></p>
+                                        <p>Selected · <code>@currentVersion.Id</code></p>
+                                    </details>
+                                    @Changes(preferred, currentVersion)
+                                    <p class="field-help">Switching keeps both versions and your review drafts.</p>
+                                }
+                                <div class="button-row">
+                                    @if (preferred is not null && preferred.Id != currentVersion.Id)
+                                    {
+                                        <button type="button" class="action primary" disabled="@busy"
+                                                @onclick="() => SelectVersion(preferred)">Switch to preferred</button>
+                                    }
+                                    @if (preferred?.Id != currentVersion.Id)
+                                    {
+                                        <button type="button" class="action secondary" disabled="@busy"
+                                                @onclick="() => SetPreferredAsync(currentVersion, true)">Pin as preferred</button>
+                                    }
+                                    @if (preferred is not null)
+                                    {
+                                        <button type="button" class="action secondary" disabled="@busy"
+                                                @onclick="() => SetPreferredAsync(currentVersion, false)">Unpin version</button>
+                                    }
+                                </div>
+                            </section>
+
+                            <BugPanel @key="selected.Id" Version="selected" Snapshot="snapshot" Busy="busy" OnChanged="RefreshEditorAsync" />
+
+                            @if (puzzle is not null && GameUpgrade.HasMovementChanges(selected))
+                            {
+                                <div class="upgrade-summary">
+                                    <h3>Mixed movement rules</h3>
+                                    <p>This older campaign changes movement between levels. Restore the opening rule throughout and test the affected boards. Blocked layouts may change. The original stays in your Library.</p>
+                                    <button type="button" class="action secondary" @onclick="RepairMovement" disabled="@busy">Repair movement for free</button>
+                                    @if (repairing is not null)
+                                    {
+                                        <button type="button" class="action secondary" @onclick="CancelRepair">Cancel repair</button>
+                                        <p role="status">@repairProgress</p>
+                                    }
+                                </div>
+                            }
+                            <h3 class="subheading">Monetization</h3>
+                            <p>@GameOffers.Summary(selected.Manifest)</p>
+                            <h3 class="subheading">Polish this version</h3>
+                            <p class="field-help">Describe the changes you want or use a local polish pass. Ask for extra levels only for games that use them. Upgrade as often as you like. Earlier versions and reviews stay in your Library.</p>
+                            <a class="action secondary" href="@($"/codex-production?upgrade={Uri.EscapeDataString(selected.Id)}")">Upgrade game</a>
+                            @if (parent is not null)
+                            {
+                                <a class="previous-version" href="@($"/?version={Uri.EscapeDataString(parent.Id)}#game-details")">Open previous version · @parent.Name</a>
+                            }
+                            @if (levelCount > 1)
+                            {
+                                <h3 class="subheading">Campaign · @levelCount levels</h3>
+                                <p>Clear each level to unlock the next. Press L for the map and E for your power. @GameCampaign.Ability(selected.GameId).</p>
+                                <label class="check-row"><input id="library-testing" type="checkbox" @bind="testingMode" disabled="@busy" /> Testing mode · unlock all levels without saving progress</label>
+                            }
+                            @if (prototype is not null)
+                            {
+                                var rules = prototype.ActiveRules;
+                                <h3 class="subheading">@gameInfo.Kind</h3>
+                                <p><strong>Complexity @prototype.Complexity/5</strong> · @GameComplexity.Label(prototype.Complexity)</p>
+                                <p>@prototype.Design.Pitch</p>
+                                <h3>How to play</h3>
+                                <p><strong>Saving</strong> · @prototype.SaveDescription</p>
+                                @if (platform != GamePlatform.Mobile)
+                                {
+                                    <p>@(platform == GamePlatform.Web ? "Click the game to focus. Press J to start." : "Press Space to start.") Use WASD or the arrows to move and the mouse for taps and drags.</p>
+                                }
+                                <p>@(platform == GamePlatform.Web ? prototype.Controls.Replace("Space", "J").Replace("Press F for flight.", "Press G for flight.") : prototype.Controls) Press H for help, P to pause and R to restart.</p>
+                                <p class="field-help">@prototype.Artwork · @(MechanicLabel(prototype.ArtStyle)) art · @(MechanicLabel(prototype.Weather)) · @prototype.Surface · @prototype.Field physics</p>
+                                @if (prototype.Actions.Count > 0)
+                                {
+                                    <p><strong>Activities</strong> · @RuleNames(prototype.Actions)</p>
+                                }
+                                @if (prototype.Courses.Count > 0)
+                                {
+                                    <p><strong>@prototype.CourseLabel(prototype.Courses.Count + 1)</strong> opens first. Press @nextRound or tap the round name before play to revisit earlier layouts.</p>
+                                }
+                                @if (prototype.BonusRounds.Count > 0)
+                                {
+                                    <p><strong>Extra rounds</strong> · @RuleNames(prototype.BonusRounds). Press @nextRound or tap the round name before play.</p>
+                                }
+                                <div class="prototype-power">
+                                    <h4>Power · @MechanicLabel(prototype.PowerName)</h4>
+                                    <p>@prototype.PowerDescription</p>
+                                    <p>When charged, press <kbd>E</kbd> or tap the power button.</p>
+                                    <details @key="currentVersion.Id">
+                                        <summary>
+                                            <strong>Active rules (@rules.Count)</strong>
+                                            <span>@RuleNames(rules.Take(3))@(rules.Count > 3 ? $" +{rules.Count - 3}" : "")</span>
+                                        </summary>
+                                        <dl>
+                                            @foreach (var rule in rules)
+                                            {
+                                                <dt>@MechanicLabel(rule)</dt>
+                                                <dd>@PrototypeGame.RuleDescription(rule)</dd>
+                                            }
+                                        </dl>
+                                    </details>
+                                </div>
+                                <dl class="prototype-facts">
+                                    <div><dt>Target</dt><dd>@prototype.Design.Target</dd></div>
+                                    <div><dt>Pace</dt><dd>@prototype.Design.Pace / 5</dd></div>
+                                    <div><dt>Twist</dt><dd>@prototype.Design.Twist</dd></div>
+                                    <div><dt>Avatar</dt><dd>@prototype.Design.Avatar</dd></div>
+                                </dl>
+                            }
+                            else if (puzzle is not null)
+                            {
+                                <h3 class="subheading">How to play</h3>
+                                @if (original!.Endless)
+                                {
+                                    <p class="field-help">Endless score chase · @original.View</p>
+                                    <p>Collect gems to refill your time. Chain pickups for a multiplier and avoid spikes. The clock starts on your first move. Your best score saves on this device.</p>
+                                }
+                                else if (levelCount == 1)
+                                {
+                                    <p>@Objective(puzzle.Goal) You have @puzzle.Moves moves.</p>
+                                }
+                                <p>@Movement(puzzle.Movement) @(platform == GamePlatform.Mobile ? "Use the arrow keys, WASD or swipe. Press Space to pause and R to restart." : "Move with WASD, arrow keys or a click on the board. P pauses and R restarts.")</p>
+                            }
+                            <a class="action secondary" href="@($"/production-report/{Uri.EscapeDataString(currentVersion.Id)}")">Production report</a>
+                            @if (parent is null && (versionSummary ?? UpgradeSummary.Created(currentVersion)) is { Count: > 0 } created)
+                            {
+                                <h3 class="subheading">What was added</h3>
+                                <ul>@foreach (var line in created) { <li>@line</li> }</ul>
+                            }
+                            @if (parent is not null)
+                            {
+                                var summary = versionSummary ?? UpgradeSummary.Describe(parent, currentVersion);
+                                @if (summary.Count > 0)
+                                {
+                                    <h3 class="subheading">What changed since @parent.Name</h3>
+                                    <ul>
+                                        @foreach (var line in summary) { <li>@line</li> }
+                                    </ul>
+                                }
+                                @if (parent.Id != preferred?.Id)
+                                {
+                                    <details>
+                                        <summary>Changes from @parent.Name</summary>
+                                        @Changes(parent, currentVersion)
+                                    </details>
+                                }
+                            }
+                            <button type="button" class="action primary" disabled="@busy"
+                                    @onclick="() => OpenGameAsync(currentVersion.GameId, gameInfo.Title, play: true, exactVersionId: currentVersion.Id)">
+                                @(builtIn ? "Play this version" : "Play this game")
+                            </button>
+                            <p class="field-help">Music and effects are included. Choose Sound while paused or press <kbd>O</kbd> to mix them. <kbd>M</kbd> mutes the game.</p>
+                            <div>
+                                <PlaytestReportPanel @key="currentVersion" Version="selected" Busy="busy" />
+                                <PlaytestPanel @key="selected.Id" Version="selected" Busy="busy" />
+                                <StoreMediaPanel @key="(selected.Id, nameof(StoreMediaPanel))" Version="selected" Busy="busy" />
+                            </div>
+
+                            @if (builtIn)
+                            {
+                                <h3 class="subheading">Components</h3>
+                                <ul class="component-list">
+                                    @foreach (var component in Studio.Components(selected.GameId))
+                                    {
+                                        <li><span>@component.Key</span><code>@component.Value</code></li>
+                                    }
+                                </ul>
+                                <h3 class="subheading">Advertising</h3>
+                                <label class="check-row"><input type="checkbox" checked="@AdsDisabledForSelection" @onchange="ChangeGameAdsAsync" disabled="@busy" />
+                                    <span>Disable ads for @gameInfo.Title</span></label>
+                                <p class="field-help">Effective mode <strong>OFF</strong>. Advertising integration is unavailable.</p>
+                            }
+                        </section>
+
+                        <div class="detail-column">
+                            <RepositoryPanel @key="selected.GameId" GameId="@selected.GameId" Busy="busy" OnRestored="RefreshRestoredAsync" />
+                            <section class="panel review-panel" aria-labelledby="review-title">
+                                <h3 id="review-title">Review this version</h3>
+                                <p class="field-help">@selected.Name</p>
+                                <form @onsubmit="SaveReviewAsync" @onsubmit:preventDefault>
+                                    <label for="rating">Rating</label>
+                                    <select id="rating" @bind="rating">
+                                        @for (var index = 1; index <= 10; index++)
+                                        {
+                                            <option value="@index">@index / 10</option>
+                                        }
+                                    </select>
+                                    <label for="feedback">Feedback <span class="optional">Optional</span></label>
+                                    <textarea id="feedback" rows="3" maxlength="2000" @bind="feedback" @bind:event="oninput" placeholder="What worked for you?" />
+                                    <button class="action primary" type="submit" disabled="@busy">Save review</button>
+                                </form>
+                            </section>
+                            @if (builtIn)
+                            {
+                                <div class="panel editor-panel">
+                                    <LevelEditor @key="selected.Id" Version="selected" OnChanged="RefreshEditorAsync" />
+                                </div>
+                            }
+                        </div>
+                    </div>
+                }
+            </section>
+
+            <section id="trash" aria-labelledby="trash-title">
+                <div class="section-header detail-header">
+                    <h2 id="trash-title">Trash</h2>
+                    <span class="quiet-label">@trashedGames.Count @(trashedGames.Count == 1 ? "game" : "games")</span>
+                </div>
+                @if (trashedGames.Count == 0)
+                {
+                    <p class="field-help">Trash is empty.</p>
+                }
+                else
+                {
+                    <p class="field-help">Restore a game with all its versions and reviews. GitHub repositories stay unchanged.</p>
+                    <ul class="panel trash-list">
+                        @foreach (var game in trashedGames)
+                        {
+                            var latest = game.Last();
+                            var label = $"trash-{game.Key}";
+                            <li @key="game.Key">
+                                <span id="@label"><strong>@Describe(latest).Title</strong> · @game.Count() @(game.Count() == 1 ? "version" : "versions")</span>
+                                <button type="button" class="action secondary" aria-describedby="@label" disabled="@busy"
+                                        @onclick="() => RestoreGameAsync(latest)">Restore to Library</button>
+                            </li>
+                        }
+                    </ul>
+                }
+            </section>
+
+            <section id="production" aria-labelledby="production-title">
+                <div class="section-header detail-header"><div><p class="eyebrow">@snapshot.Settings.Autonomy production</p><h2 id="production-title">Generation queue</h2></div><span class="quiet-label">@snapshot.Drafts.Count @(snapshot.Drafts.Count == 1 ? "draft" : "drafts")</span></div>
+                <div class="detail-grid">
+                    <section class="panel">
+                        <h3>New game idea</h3>
+                        <p class="field-help">Save an idea for review. Draft creation runs locally without AI.</p>
+                        <form @onsubmit="SaveDraftAsync" @onsubmit:preventDefault>
+                            <label for="idea">Your idea</label>
+                            <textarea id="idea" rows="3" maxlength="2000" required @bind="idea" placeholder="Describe the main action and goal…" />
+                            <button class="action primary" disabled="@busy" type="submit">Create draft</button>
+                        </form>
+                    </section>
+                    <section class="panel">
+                        <h3>Drafts waiting for review</h3>
+                        @if (snapshot.Drafts.Count == 0)
+                        {
+                            <p class="field-help">No game ideas have been submitted.</p>
+                        }
+                        <ul class="draft-list">
+                            @foreach (var draft in snapshot.Drafts.OrderByDescending(item => item.Created))
+                            {
+                                <li><span>@draft.Status · @draft.Created.ToLocalTime().ToString("dd MMM yyyy")</span><p>@draft.Idea</p></li>
+                            }
+                        </ul>
+                    </section>
+                </div>
+            </section>
+
+            <section id="settings" aria-labelledby="settings-title">
+                <div class="section-header detail-header"><div><p class="eyebrow">Local workspace</p><h2 id="settings-title">Studio settings</h2></div></div>
+                <div class="detail-grid">
+                    <section class="panel">
+                        <h3>Preferences</h3>
+                        <form @onsubmit="SaveSettingsAsync" @onsubmit:preventDefault>
+                            <label for="studio-name">Studio name</label>
+                            <input id="studio-name" @bind="studioName" required maxlength="100" />
+                            <label for="publisher">Publisher</label>
+                            <input id="publisher" @bind="publisher" required maxlength="100" />
+                            <div class="fields-inline">
+                                <div><label for="autonomy">Autonomy</label><select id="autonomy" @bind="autonomy"><option>Manual</option><option>Assisted</option></select></div>
+                                <div><label for="model-preference">Model preference</label><select id="model-preference" @bind="modelPreference"><option>Balanced</option><option>Economy</option><option>Maximum quality</option><option>Manual</option></select></div>
+                            </div>
+                            <p class="field-help">These preferences apply to local simulations. Use Create game for Codex batches.</p>
+                            <label class="check-row"><input type="checkbox" @bind="adsDisabled" /><span>Disable ads for all games</span></label>
+                            <button type="submit" class="action primary" disabled="@busy">Save settings</button>
+                        </form>
+                    </section>
+                    <section class="panel">
+                        <h3>Backup and storage</h3>
+                        <p class="field-help">Create a consistent local backup or preview the current database for cleanup.</p>
+                        <div class="button-row">
+                            <button class="action primary" disabled="@busy" @onclick="CreateBackupAsync">Create backup</button>
+                            <button class="action secondary" disabled="@busy" @onclick="PreviewStorageAsync">Cleanup dry run</button>
+                        </div>
+                        @if (backupPath is not null)
+                        {
+                            <p class="field-help">Backup saved as <code class="break-path">@backupPath</code></p>
+                        }
+                        @if (storage is not null)
+                        {
+                            <dl class="storage-summary">
+                                <dt>SQLite database</dt><dd>@storage.DatabaseBytes.ToString("N0") bytes</dd>
+                                <dt>Saved versions</dt><dd>@storage.VersionCount</dd>
+                                <dt>Saved reviews</dt><dd>@storage.ReviewCount</dd>
+                                <dt>Eligible for removal</dt><dd>0 files</dd>
+                            </dl>
+                        }
+                    </section>
+                    <RepositoryPanel Busy="busy" OnRestored="RefreshRestoredAsync" />
+                </div>
+            </section>
+        }
+    </main>
+    @if (snapshot is not null && message is not null)
+    {
+        <aside class="notice @(failure ? "error" : "")" role="@(failure ? "alert" : "status")">
+            <span>@message</span>
+            @if (undoDelete is { } deleted)
+            {
+                <button class="action secondary" aria-label="Undo moving @Describe(deleted).Title to Trash" disabled="@busy"
+                        @onclick="() => RestoreGameAsync(deleted)">Undo</button>
+            }
+            <button aria-label="Dismiss message" @onclick="DismissMessage">×</button>
+        </aside>
+    }
+</div>
+
+@code {
+    [SupplyParameterFromQuery(Name = "version")]
+    public string? RequestedVersionId { get; set; }
+
+    private readonly CancellationTokenSource lifetime = new();
+    private IGameRepositories? repositories;
+    private IReadOnlyList<AvailableGame> catalog = [];
+    private HashSet<string> localGameIds = [];
+    private bool catalogLoading;
+    private string? catalogError;
+    private Task? catalogLoad;
+    private string? explicitVersionId;
+    private Dictionary<string, GameVersion> preferredByGame = [];
+    private readonly Dictionary<string, (int Rating, string Feedback)> unsavedReviews = [];
+    private LibrarySnapshot? snapshot;
+    private GameVersion? selected;
+    private GameVersion? undoDelete;
+    private string? pendingDelete;
+    private StoragePreview? storage;
+    private string? backupPath;
+    private string? message;
+    private bool busy;
+    private bool failure;
+    private bool testingMode;
+    private CancellationTokenSource? repairing;
+    private string? repairProgress;
+    private int rating = 7;
+    private string feedback = "";
+    private string idea = "";
+    private string studioName = "";
+    private string publisher = "";
+    private string autonomy = "";
+    private string modelPreference = "";
+    private bool adsDisabled;
+
+    private IReadOnlyList<GameVersion> visibleVersions = [];
+    private IReadOnlyList<IGrouping<string, GameVersion>> libraryGames = [];
+    private IReadOnlyList<IGrouping<string, GameVersion>> trashedGames = [];
+    private int reviewCount;
+    private IEnumerable<GameVersion> VersionsForSelected =>
+        libraryGames.FirstOrDefault(game => game.Key == selected?.GameId)?.Reverse() ?? [];
+    private GameVersion? DefaultVersion(string gameId) =>
+        preferredByGame.GetValueOrDefault(gameId) ?? libraryGames.FirstOrDefault(game => game.Key == gameId)?.Last();
+    private bool AdsDisabledForSelection => selected is not null &&
+        (snapshot?.PerGameAdsDisabled.GetValueOrDefault(selected.GameId, true) ?? true);
+    private bool HasUnsavedReview
+    {
+        get
+        {
+            var saved = snapshot?.Reviews.FirstOrDefault(review => review.VersionId == selected?.Id);
+            return rating != (saved?.Rating ?? 7) || feedback != (saved?.Feedback ?? "");
+        }
+    }
+
+    protected override Task OnInitializedAsync()
+    {
+        repositories = Services.GetService<IGameRepositories>();
+        return InitializeAsync();
+    }
+
+    protected override Task OnAfterRenderAsync(bool firstRender)
+    {
+        // Keep local games usable while the first interactive render checks names only.
+        if (firstRender && repositories?.Enabled == true) _ = LoadCatalogAsync();
+        return Task.CompletedTask;
+    }
+
+    private Task LoadCatalogAsync()
+    {
+        if (catalogLoading || repositories?.Enabled != true || lifetime.IsCancellationRequested)
+            return Task.CompletedTask;
+        return catalogLoad = ReadCatalogAsync(repositories, lifetime.Token);
+    }
+
+    private async Task ReadCatalogAsync(IGameRepositories source, CancellationToken ct)
+    {
+        catalogLoading = true;
+        catalogError = null;
+        StateHasChanged();
+        try
+        {
+            catalog = (await source.DiscoverAsync(ct)).OrderBy(game => game.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception error) { catalogError = RemoteError(error); }
+        finally
+        {
+            catalogLoading = false;
+            if (!ct.IsCancellationRequested) StateHasChanged();
+        }
+    }
+
+    private static string RemoteError(Exception error) => error is RepositoryException or RepositoryBusyException
+        ? error.Message : "Could not check GitHub. Check your connection and run gh auth status in Terminal.";
+
+    public async ValueTask DisposeAsync()
+    {
+        lifetime.Cancel();
+        if (catalogLoad is not null) await catalogLoad;
+        lifetime.Dispose();
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (RequestedVersionId is not null && RequestedVersionId != selected?.Id &&
+            visibleVersions.FirstOrDefault(version => version.Id == RequestedVersionId) is { } requested)
+        {
+            SelectVersion(requested, explicitChoice: true);
+        }
+    }
+
+    private async Task InitializeAsync()
+    {
+        await RunAsync(async () =>
+        {
+            await RefreshAsync();
+            var settings = snapshot!.Settings;
+            studioName = settings.StudioName;
+            publisher = settings.Publisher;
+            autonomy = settings.Autonomy;
+            adsDisabled = settings.AdsDisabled;
+            modelPreference = settings.ModelPreference;
+        });
+    }
+
+    private async Task RefreshAsync(bool reloadReview = false)
+    {
+        snapshot = await Studio.ReadAsync();
+        localGameIds = snapshot.Versions.Select(item => item.GameId).ToHashSet();
+        localGameIds.UnionWith(snapshot.DeletedGameIds);
+        visibleVersions = snapshot.VisibleVersions;
+        // A preference is usable only when that exact version belongs to the visible game.
+        preferredByGame = visibleVersions
+            .Where(item => snapshot.PreferredVersionIds.GetValueOrDefault(item.GameId) == item.Id)
+            .ToDictionary(item => item.GameId);
+        // A newly seeded built-in can have a later local creation date than its restored children.
+        var groups = snapshot.Versions.OrderBy(item => item.ParentId is not null).ThenBy(item => item.Created)
+            .ThenBy(item => item.Id, StringComparer.Ordinal).GroupBy(item => item.GameId).ToArray();
+        libraryGames = groups.Where(group => !snapshot.DeletedGameIds.Contains(group.Key)).ToArray();
+        trashedGames = groups.Where(group => snapshot.DeletedGameIds.Contains(group.Key)).ToArray();
+        var activeIds = visibleVersions.Select(item => item.Id).ToHashSet();
+        reviewCount = snapshot.Reviews.Count(item => activeIds.Contains(item.VersionId));
+        var version = visibleVersions.FirstOrDefault(item => item.Id == selected?.Id)
+            ?? visibleVersions.FirstOrDefault(item => item.Id == RequestedVersionId)
+            ?? (visibleVersions.FirstOrDefault() is { } first ? DefaultVersion(first.GameId) : null);
+        if (version?.Id != selected?.Id || reloadReview)
+        {
+            SelectVersion(version, explicitChoice: version?.Id == RequestedVersionId || version?.Id == explicitVersionId,
+                reloadReview: reloadReview);
+        }
+    }
+
+    private IReadOnlyList<string>? versionSummary;
+
+    private void SelectVersion(GameVersion? version, bool explicitChoice = false, bool reloadReview = false)
+    {
+        if (version is not null && !visibleVersions.Contains(version)) return;
+        pendingDelete = null;
+        explicitVersionId = explicitChoice ? version?.Id : null;
+        if (selected?.Id == version?.Id && !reloadReview) return;
+        if (selected is not null && !reloadReview && HasUnsavedReview)
+            unsavedReviews[selected.Id] = (rating, feedback);
+        if (selected?.Id != version?.Id) testingMode = false;
+        selected = version;
+        versionSummary = version is null ? null : Services.GetService<CodexProduction>()?.SavedSummary(version);
+        if (version is not null && unsavedReviews.Remove(version.Id, out var draft) && !reloadReview)
+        {
+            (rating, feedback) = draft;
+            return;
+        }
+        var review = snapshot?.Reviews.FirstOrDefault(item => item.VersionId == version?.Id);
+        rating = review?.Rating ?? 7;
+        feedback = review?.Feedback ?? "";
+    }
+
+    private Task SetPreferredAsync(GameVersion version, bool pin) => RunAsync(async () =>
+    {
+        if (selected?.Id != version.Id || !visibleVersions.Contains(version)) return;
+        pendingDelete = null;
+        await Studio.SetPreferredVersionAsync(version.GameId, pin ? version.Id : null);
+        explicitVersionId = null;
+        await RefreshAsync();
+        message = pin ? $"{version.Name} is now preferred." : "Version unpinned. All saved versions are still available.";
+    });
+
+    private void RequestDelete(GameVersion version)
+    {
+        if (!busy && selected?.Id == version.Id) pendingDelete = version.Id;
+    }
+
+    private void CancelOnEscape(KeyboardEventArgs args)
+    {
+        if (args.Key == "Escape") pendingDelete = null;
+    }
+
+    private Task ConfirmDeleteAsync(GameVersion version) => RunAsync(async () =>
+    {
+        if (selected?.Id != version.Id || pendingDelete != version.Id) return;
+        pendingDelete = null;
+        await Studio.SetGameDeletedAsync(version.GameId, true);
+        await RefreshAsync();
+        undoDelete = version;
+        message = $"{Describe(version).Title} moved to Trash.";
+    });
+
+    private Task RestoreGameAsync(GameVersion version) => RunAsync(async () =>
+    {
+        if (snapshot?.DeletedGameIds.Contains(version.GameId) != true) return;
+        await Studio.SetGameDeletedAsync(version.GameId, false);
+        await RefreshAsync();
+        if (!HasUnsavedReview) SelectVersion(preferredByGame.GetValueOrDefault(version.GameId) ?? version);
+        message = $"{Describe(version).Title} restored to the Library.";
+    });
+
+    private void CancelRepair() => repairing?.Cancel();
+
+    private Task RepairMovement() => RunAsync(async () =>
+    {
+        if (selected is not { } source) return;
+        using var cancel = new CancellationTokenSource();
+        repairing = cancel;
+        try
+        {
+            var repaired = await Studio.RepairMovementAsync(source.Id, text =>
+            {
+                repairProgress = text;
+                StateHasChanged();
+            }, cancel.Token);
+            await RefreshAsync();
+            SelectVersion(repaired);
+            message = "Movement repaired. The new version is selected.";
+        }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested)
+        {
+            message = "Repair cancelled. The original is unchanged.";
+        }
+        catch (Exception error) when (error is InvalidDataException or InvalidOperationException)
+        {
+            failure = true;
+            message = error.Message;
+        }
+        finally { repairing = null; }
+    });
+
+    private Task OpenGameAsync(string gameId, string name, bool play = false, string? exactVersionId = null) => RunAsync(async () =>
+    {
+        if (snapshot is null || snapshot.DeletedGameIds.Contains(gameId) || lifetime.IsCancellationRequested) return;
+        pendingDelete = null;
+        var ct = lifetime.Token;
+        var local = localGameIds.Contains(gameId);
+        var changed = false;
+        string? warning = null;
+        if (repositories?.Enabled == true)
+        {
+            message = local ? $"Checking {name} for updates…" : $"Downloading and verifying {name}…";
+            try { changed = await repositories.OpenAsync(gameId, ct); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
+            catch (Exception error) { warning = RemoteError(error); }
+            if (ct.IsCancellationRequested) return;
+            if (!local || changed || warning is not null) await RefreshAsync();
+        }
+
+        if (ct.IsCancellationRequested) return;
+        // Game cards follow the saved preference. Details always launch the exact version shown,
+        // even when a newer version arrived while checking GitHub.
+        var keepSelection = exactVersionId is null && !preferredByGame.ContainsKey(gameId) &&
+            selected?.GameId == gameId && (selected.Id == explicitVersionId || HasUnsavedReview || testingMode);
+        var target = exactVersionId is not null
+            ? visibleVersions.FirstOrDefault(item => item.GameId == gameId && item.Id == exactVersionId)
+            : keepSelection ? selected : DefaultVersion(gameId);
+        if (target is null)
+        {
+            failure = true;
+            message = warning ?? $"Could not open {name}. Refresh the list or check Trash.";
+            return;
+        }
+
+        if (!keepSelection && (!play || (changed && exactVersionId is null && !preferredByGame.ContainsKey(gameId))))
+            SelectVersion(target);
+        if (play)
+        {
+            await Studio.LaunchAsync(target.Id, testingMode && selected?.Id == target.Id && GameCampaign.Count(target.Manifest) > 1);
+        }
+        failure = warning is not null;
+        message = warning is not null ? $"{warning} Using the local copy of {name}, which may be out of date."
+            : play ? $"Starting {Describe(target).Title}…"
+            : !local ? $"{Describe(target).Title} is ready in your Library."
+            : changed ? "New versions are available in the Library."
+            : null;
+    });
+
+    private Task SaveReviewAsync() => RunAsync(async () =>
+    {
+        if (selected is null)
+        {
+            return;
+        }
+        await Studio.RateAsync(selected.Id, rating, feedback);
+        await RefreshAsync(reloadReview: true);
+        message = "Review saved.";
+    });
+
+    private Task SaveDraftAsync() => RunAsync(async () =>
+    {
+        await Studio.CreateDraftAsync(idea);
+        idea = "";
+        await RefreshAsync();
+        message = "Idea saved for review.";
+    });
+
+    private Task SaveSettingsAsync() => RunAsync(async () =>
+    {
+        await Studio.SaveSettingsAsync(new StudioSettings(studioName, publisher, autonomy, adsDisabled, modelPreference));
+        await RefreshAsync();
+        message = "Studio preferences saved.";
+    });
+
+    private Task ChangeGameAdsAsync(ChangeEventArgs args) => RunAsync(async () =>
+    {
+        if (selected is null || args.Value is not bool disabled)
+        {
+            return;
+        }
+        await Studio.SetGameAdsDisabledAsync(selected.GameId, disabled);
+        await RefreshAsync();
+        message = "Game advertising preference saved. Effective mode OFF.";
+    });
+
+    private Task CreateBackupAsync() => RunAsync(async () => backupPath = await Studio.BackupAsync());
+    private Task PreviewStorageAsync() => RunAsync(async () => storage = await Studio.PreviewStorageAsync());
+    private Task RefreshEditorAsync() => RunAsync(() => RefreshAsync());
+
+    private async Task RefreshRestoredAsync(string gameId)
+    {
+        await RefreshAsync();
+        if (HasUnsavedReview) return;
+        if (DefaultVersion(gameId) is { } restored && restored.Id != selected?.Id)
+        {
+            SelectVersion(restored);
+        }
+    }
+
+    private async Task RunAsync(Func<Task> action)
+    {
+        if (busy)
+        {
+            return;
+        }
+        busy = true;
+        DismissMessage();
+        try
+        {
+            await action();
+        }
+        catch (Exception error) when (error is ArgumentException or RepositoryBusyException)
+        {
+            failure = true;
+            message = error.Message;
+        }
+        catch (Exception error)
+        {
+            Logger.LogWarning(error, "A dashboard action failed.");
+            failure = true;
+            message = "The studio could not complete this action. Check the local studio log and retry.";
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private void DismissMessage()
+    {
+        message = null;
+        undoDelete = null;
+        failure = false;
+    }
+
+    private static string VersionType(GameVersion version) => PrototypeGame.IsId(version.GameId)
+        ? PrototypeStage(PrototypeGame.Read(version.Manifest))
+        : version.ParentId is null ? "Original" : "Saved version";
+
+    private static string PrototypeStage(PrototypeGame game) => game.Edition == 0 ? "Prototype" : $"Polish {game.Edition}";
+
+    private static string MechanicLabel(string id) => System.Globalization.CultureInfo.InvariantCulture.TextInfo.ToTitleCase(id);
+
+    private static string RuleNames(IEnumerable<string> rules) => string.Join(", ", rules.Select(MechanicLabel));
+
+    private static RenderFragment Changes(GameVersion baseline, GameVersion candidate)
+    {
+        var changes = GameplayChanges(baseline, candidate);
+        if (changes.Count == 0)
+        {
+            var same = JsonNode.DeepEquals(JsonNode.Parse(baseline.Manifest), JsonNode.Parse(candidate.Manifest));
+            return @<p class="field-help">@(same ? "Both versions use the same game data." : "The displayed gameplay settings match.")</p>;
+        }
+        return @<ul class="component-list version-changes">
+            @foreach (var change in changes)
+            {
+                <li>
+                    <span>@change.Setting</span>
+                    <span>@(change.Before.Length == 0 ? change.After : $"{change.Before} → {change.After}")</span>
+                </li>
+            }
+        </ul>;
+    }
+
+    private static List<GameplayChange> GameplayChanges(GameVersion baseline, GameVersion candidate)
+    {
+        if (PrototypeGame.IsId(candidate.GameId))
+        {
+            var prior = PrototypeGame.Read(baseline.Manifest);
+            var next = PrototypeGame.Read(candidate.Manifest);
+            var changes = PrototypeChanges(prior, next).ToList();
+            var added = RuleNames(next.ActiveRules.Except(prior.ActiveRules));
+            var removed = RuleNames(prior.ActiveRules.Except(next.ActiveRules));
+            if (added.Length > 0) changes.Add(new("Rules added", "", added));
+            if (removed.Length > 0) changes.Add(new("Rules removed", "", removed));
+            return changes;
+        }
+
+        var before = GameCampaign.Count(baseline.Manifest);
+        var after = GameCampaign.Count(candidate.Manifest);
+        List<GameplayChange> result = [];
+        if (before != after) result.Add(new("Levels", before.ToString(), after.ToString()));
+        // The root manifest describes the finale. Repairs may also affect earlier levels.
+        if (before > 1 && after > 1)
+        {
+            var original = JsonNode.Parse(baseline.Manifest)!["previousLevels"]!.AsArray();
+            var updated = JsonNode.Parse(candidate.Manifest)!["previousLevels"]!.AsArray();
+            var changed = Enumerable.Range(0, Math.Min(original.Count, updated.Count))
+                .Where(index => !JsonNode.DeepEquals(original[index], updated[index])).Select(index => index + 1);
+            var levels = string.Join(", ", changed);
+            if (levels.Length > 0) result.Add(new("Earlier levels changed", "", levels));
+        }
+        if (OriginalGame.IsId(candidate.GameId))
+            result.AddRange(PuzzleChanges(OriginalGame.Read(baseline.Manifest), OriginalGame.Read(candidate.Manifest)));
+        else
+            result.AddRange(CodexGameplay.Changes(candidate.GameId, baseline.Manifest, candidate.Manifest));
+        return result;
+    }
+
+    private static IEnumerable<GameplayChange> PuzzleChanges(OriginalGame prior, OriginalGame next)
+    {
+        var (before, after) = (prior.Design, next.Design);
+        static string Size(GameDesign design) => $"{design.Board[0].Length} × {design.Board.Length}";
+        if (!before.Board.SequenceEqual(after.Board))
+            yield return Size(before) == Size(after) ? new("Board layout", "", $"Changed · {Size(after)}")
+                : new("Board", Size(before), Size(after));
+        if (!next.Endless && before.Moves != after.Moves) yield return new("Moves", before.Moves.ToString(), after.Moves.ToString());
+        if (before.Goal != after.Goal) yield return new("Goal", before.Goal, after.Goal);
+        if (before.Movement != after.Movement) yield return new("Movement", before.Movement, after.Movement);
+        if (before.Theme != after.Theme) yield return new("Palette", before.Theme, after.Theme);
+        if (before.Hero != after.Hero) yield return new("Hero", before.Hero, after.Hero);
+        if (before.Title != after.Title) yield return new("Title", before.Title, after.Title);
+        if (prior.View != next.View) yield return new("View", prior.View, next.View);
+        if (prior.Edition != next.Edition) yield return new("Edition", prior.Edition.ToString(), next.Edition.ToString());
+    }
+
+    private static IEnumerable<GameplayChange> PrototypeChanges(PrototypeGame parent, PrototypeGame game)
+    {
+        var (before, after) = (parent.Design, game.Design);
+        GameplayChange[] changes =
+        [
+            new("Version", PrototypeStage(parent), PrototypeStage(game)),
+            new("Complexity", $"{parent.Complexity}/5", $"{game.Complexity}/5"),
+            new("Power", MechanicLabel(parent.PowerName), MechanicLabel(game.PowerName)),
+            new("Pace", before.Pace.ToString(), after.Pace.ToString()),
+            new("Target", before.Target.ToString(), after.Target.ToString()),
+            new("Twist", before.Twist, after.Twist),
+            new("Art direction", parent.ArtStyle, game.ArtStyle),
+            new("Weather", parent.Weather, game.Weather),
+            new("Physics", parent.Field, game.Field),
+            new("Surface", parent.Surface, game.Surface),
+            new("Activities", RuleNames(parent.Actions), RuleNames(game.Actions)),
+            new("Saving", parent.SaveMode, game.SaveMode),
+            new("Special features", RuleNames(parent.Extras), RuleNames(game.Extras)),
+            new("Courses", (parent.Courses.Count + 1).ToString(), (game.Courses.Count + 1).ToString()),
+            new("Rounds", RuleNames(parent.BonusRounds), RuleNames(game.BonusRounds)),
+            new("Flocks", string.Join(", ", parent.Cues.Select(c => c.Name)), string.Join(", ", game.Cues.Select(c => c.Name))),
+            new("Avatar", before.Avatar, after.Avatar),
+            new("Theme", before.Theme, after.Theme),
+            new("Accent", before.Accent, after.Accent),
+            new("Pitch", before.Pitch, after.Pitch),
+            new("Mechanic", before.Mechanic, after.Mechanic),
+            new("Genre", before.Genre, after.Genre),
+            new("View", parent.View, game.View),
+            new("Title", before.Title, after.Title)
+        ];
+        return changes.Where(change => change.Before != change.After);
+    }
+
+    private static string Objective(string goal) => goal switch
+    {
+        "escape" => "Reach the glowing exit.",
+        "collect" => "Collect all the gold gems.",
+        "deliver" => "Push each box onto a ring.",
+        "paint" => "Color every open tile.",
+        _ => throw new InvalidDataException("Unknown puzzle objective.")
+    };
+
+    private static string Movement(string movement) => movement switch
+    {
+        "slide" => "Slide until blocked or pushing a box.",
+        "trail" => "Each tile you leave becomes a wall.",
+        _ => "Move one tile at a time."
+    };
+
+    private static (string Title, string Kind) Describe(GameVersion version) => version.GameId switch
+    {
+        "lantern-orchard" => ("Lantern Orchard", "Timing puzzle"),
+        "tidal-post" => ("Tidal Post", "Route planning"),
+        "clockwork-rain" => ("Clockwork Rain", "Gate puzzle"),
+        "lantern-relay" => ("Lantern Relay", "Turn-based puzzle"),
+        _ when PrototypeGame.IsId(version.GameId) => DescribePrototype(PrototypeGame.Read(version.Manifest)),
+        _ => DescribeOriginal(version)
+    };
+
+    private static (string Title, string Kind) DescribePrototype(PrototypeGame game) =>
+        (game.Design.Title, $"{game.View} · {game.Design.Genre} · {PrototypeStage(game)}");
+
+    private static (string Title, string Kind) DescribeOriginal(GameVersion version)
+    {
+        var game = OriginalGame.Read(version.Manifest);
+        var count = GameCampaign.Count(version.Manifest);
+        var kind = game.Endless ? "Endless score chase" : count == 1 ? "Standalone puzzle" : $"Campaign · {count} levels";
+        return (game.Design.Title, $"{game.View} · {kind}");
+    }
+}

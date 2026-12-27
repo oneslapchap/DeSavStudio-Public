@@ -1,0 +1,23 @@
+.bugs { margin: 18px 0 0; padding-top: 14px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.bug-heading, .versions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.bug-heading { justify-content: space-between; }
+.bugs form { margin-top: 12px; }
+.bugs form p { margin: 0; }
+.bugs .source, .bugs dt { color: var(--quiet); font-size: 13px; }
+.source strong { color: #eeeee7; }
+.bugs .button-row { margin-top: 4px; }
+.bugs details { border: 1px solid var(--line); border-radius: 8px; margin-top: 8px; font-size: 14px; line-height: 1.5; }
+.bugs details[open] { background: #171a16; }
+.bugs summary { cursor: pointer; padding: 11px 12px; }
+.bugs summary::marker, .bugs a:not(.action), .bugs [role=status] { color: var(--accent); }
+.bugs summary:hover { background: #252b21; border-radius: 8px; }
+.state { display: inline-block; font-size: 12px; font-weight: 700; color: #d3dacb; padding: 1px 7px; background: #33392e; border-radius: 5px; margin-right: 5px; }
+.state.retest { color: var(--ink); background: var(--accent); }
+.report { padding: 0 12px 12px; }
+.report .source { margin: 0 0 4px; }
+.versions { font-size: 13px; text-underline-offset: .2em; }
+.bugs dl { margin: 10px 0 14px; }
+.bugs dt { margin-top: 8px; }
+.bugs dd { margin: 1px 0 0; white-space: pre-wrap; }
+.bugs [role=alert] { color: #ffcab5; }
+.bugs [role=status], .bugs [role=alert] { font-size: 13px; margin: 10px 0; }

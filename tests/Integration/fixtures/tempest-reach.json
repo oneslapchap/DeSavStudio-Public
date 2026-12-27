@@ -1,0 +1,55 @@
+{
+  "schemaVersion": 1,
+  "gameId": "prototype-8c82dbfe85aa4257b0035898625751f3-0",
+  "seed": 4717,
+  "dimension": "3d",
+  "edition": 0,
+  "design": {
+    "title": "Tempest Reach",
+    "genre": "Offshore sailing",
+    "pitch": "Time your tack on the crest and slip between pairs of lanterns before the squall drives you onto the rocks.",
+    "mechanic": "sail",
+    "theme": "reef",
+    "avatar": "ship",
+    "twist": "drift",
+    "pace": 3,
+    "target": 5,
+    "accent": "#ffb346",
+    "power": "guard",
+    "rules": [
+      "combo",
+      "recovery"
+    ],
+    "weather": "rain",
+    "surface": "water",
+    "physics": "tide",
+    "challenges": [],
+    "activities": [],
+    "cues": [
+      {
+        "name": "First light",
+        "species": "birds",
+        "behavior": "guide",
+        "count": 9,
+        "cohesion": 7,
+        "separation": 8,
+        "agility": 5
+      },
+      {
+        "name": "Take shelter",
+        "species": "birds",
+        "behavior": "shelter",
+        "count": 6,
+        "cohesion": 6,
+        "separation": 7,
+        "agility": 7
+      }
+    ],
+    "features": [
+      "highlights"
+    ],
+    "saveMode": "checkpoints",
+    "artStyle": "natural",
+    "complexity": 5
+  }
+}

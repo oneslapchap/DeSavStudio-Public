@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Lantern Orchard game specification v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion","gameId","generatorVersion","engineVersion","seed","components","assets","flowers","windInterval","dangerLimit"],
+  "properties": {
+    "schemaVersion": {"const": 1},
+    "gameId": {"const": "lantern-orchard"},
+    "generatorVersion": {"const": "1.0.0"},
+    "engineVersion": {"const": "4.8"},
+    "seed": {"type": "integer","minimum": 0,"maximum": 2147483647},
+    "components": {"const": {"lifecycle":"1.0.0","lantern-input":"1.0.0","moth-flight":"1.0.0"}},
+    "assets": {"const": ["orchard-procedural-art-v1","orchard-procedural-audio-v1"]},
+    "flowers": {
+      "type": "array","minItems": 3,"maxItems": 3,
+      "items": {"type":"integer","minimum": 28,"maximum": 62}
+    },
+    "windInterval": {"type":"integer","minimum": 4,"maximum": 8},
+    "dangerLimit": {"type":"integer","minimum": 4,"maximum": 7}
+  }
+}

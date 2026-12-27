@@ -1,0 +1,20 @@
+.store-media {
+    margin-top: 18px;
+    padding-top: 16px;
+    border-top: 1px solid var(--line);
+    overflow-wrap: anywhere;
+}
+.media-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.media-result {
+    display: grid;
+    gap: 10px;
+    justify-items: start;
+    grid-template-columns: minmax(0, 1fr);
+    border-left: 3px solid var(--accent);
+    padding: 4px 14px;
+    margin-top: 14px;
+    font-size: 14px;
+}
+.media-result code { font-size: 12px; white-space: normal; }
+.media-error { color: #b94d24; }
+@media (prefers-color-scheme: dark) { .media-error { color: #ffb386; } }

@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "gameId",
+    "generatorVersion",
+    "engineVersion",
+    "seed",
+    "variant",
+    "components",
+    "assets"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "gameId": {
+      "const": "lantern-relay"
+    },
+    "generatorVersion": {
+      "const": "1.0.0"
+    },
+    "engineVersion": {
+      "const": "4.8"
+    },
+    "seed": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483647
+    },
+    "variant": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 3
+    },
+    "components": {
+      "const": {
+        "lifecycle": "1.0.0",
+        "arcade-input": "1.0.0",
+        "arcade-audio": "1.0.0",
+        "lantern-relay": "1.0.0"
+      }
+    },
+    "assets": {
+      "const": [
+        "lantern-relay-procedural-v1"
+      ]
+    }
+  }
+}

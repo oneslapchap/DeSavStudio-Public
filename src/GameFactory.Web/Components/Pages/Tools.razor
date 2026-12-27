@@ -1,0 +1,60 @@
+@page "/tools"
+@using System.Runtime.InteropServices
+@inject ToolRegistry Registry
+@implements IDisposable
+
+<PageTitle>Tool registry · DeSav Studio</PageTitle>
+<div class="studio-shell">
+    <header class="studio-top">
+        <a class="wordmark" href="/">DeSav Studio</a>
+        <nav class="studio-nav"><a href="/">Library</a><a href="/codex-production">Create game</a><a href="/tools" aria-current="page">Tools</a></nav>
+    </header>
+    <main class="studio-content">
+        <div class="section-header">
+            <div><p class="eyebrow">Production tools</p><h1>Tool registry</h1></div>
+            <button type="button" class="action secondary" @onclick="Load" disabled="@busy">Check again</button>
+        </div>
+        <p>@RuntimeInformation.OSDescription · @RuntimeInformation.OSArchitecture · @Environment.ProcessorCount logical CPUs · @((GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / 1073741824d).ToString("0.#")) GB available to .NET</p>
+        <p>Free local tools first. Paid generation disabled. No automated publishing.</p>
+        <p>On another Mac run <code>sh scripts/setup-mac.sh --production --mobile --no-launch</code>. See <code>scripts/SETUP.md</code> for prerequisites.</p>
+        @if (busy) { <p role="status">Probing local executables and installed packages…</p> }
+        @if (error) { <p role="alert">Could not complete the inventory. Check local paths and run setup with --check --production.</p> }
+        @if (tools is not null)
+        {
+            <p>@tools.Count(t => t.Health == "Probe passed") command probes passed. Each version’s production report lists actual tool executions.</p>
+            <label for="filter-tools">Find a tool or capability</label>
+            <input id="filter-tools" type="search" @bind="filter" @bind:event="oninput" placeholder="Search, e.g. Blender" />
+            <div class="studio-table"><table>
+                <thead><tr><th>Tool</th><th>Capability</th><th>Health</th><th>Version</th><th>Authentication</th><th>Setup or location</th></tr></thead>
+                <tbody>
+                    @foreach (var tool in tools.Where(t => $"{t.Name} {t.Capability} {t.Health}".Contains(filter,StringComparison.OrdinalIgnoreCase)))
+                    {
+                        <tr><th>@tool.Name</th><td>@tool.Capability</td><td class="@(tool.Health == "Probe passed" ? "verified-tool" : "")">@tool.Health</td>
+                        <td>@tool.Version</td><td>@tool.Authentication</td><td><code>@(tool.Health == "Probe passed" ? tool.Path : tool.Setup)</code></td></tr>
+                    }
+                </tbody>
+            </table></div>
+        }
+    </main>
+</div>
+
+@code {
+    private List<ToolStatus>? tools;
+    private readonly CancellationTokenSource stop = new();
+    private bool busy = true, error;
+    private string filter = "";
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender) { await Load(); StateHasChanged(); }
+    }
+    private async Task Load()
+    {
+        busy = true;
+        error = false;
+        try { tools = await Registry.Inventory(stop.Token); }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        catch (Exception) { error = true; }
+        finally { busy = false; }
+    }
+    public void Dispose() => stop.Cancel();
+}

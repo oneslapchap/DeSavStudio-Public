@@ -1,0 +1,9 @@
+<Router AppAssembly="typeof(App).Assembly">
+    <Found Context="routeData">
+        <RouteView RouteData="routeData" />
+        <FocusOnNavigate RouteData="routeData" Selector="h1" />
+    </Found>
+    <NotFound>
+        <main class="studio-content"><h1>Page unavailable</h1><a href="/">Go to the game library</a></main>
+    </NotFound>
+</Router>

@@ -1,0 +1,26 @@
+.repository { overflow-wrap: anywhere; }
+.repository a { color: var(--accent); text-underline-offset: .2em; }
+.repository-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.sync-state { border: 1px solid #536344; color: var(--accent); border-radius: 6px; padding: 3px 8px; font-size: 12px; }
+.repository-link { display: inline-block; margin-top: 8px; font-size: 14px; }
+.repository-data {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr));
+    gap: 12px;
+    margin: 14px 0 10px;
+    padding: 12px 0;
+    border-block: 1px solid var(--line);
+}
+.repository-data dt { color: var(--quiet); font-size: 12px; }
+.repository-data dd { margin: 3px 0 0; font-size: 13px; font-variant-numeric: tabular-nums; }
+.repository-data code { font-size: 13px; }
+.feedback { color: var(--accent); font-size: 13px; margin: 10px 0 0; line-height: 1.5; }
+.feedback[role=alert] { color: #ffcab5; }
+.repository button:disabled { cursor: not-allowed; }
+.repository-import { grid-column: 1 / -1; }
+.repository-import form { max-width: 720px; }
+@media (min-width: 600px) {
+    .repository-import form { grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
+    .repository-import label { grid-column: 1 / -1; }
+    .repository-import form > .action { margin-top: 0; }
+}

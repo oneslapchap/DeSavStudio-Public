@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "gameId": "lantern-orchard",
+  "generatorVersion": "1.0.0",
+  "engineVersion": "4.8",
+  "seed": 42,
+  "components": {"lifecycle":"1.0.0","lantern-input":"1.0.0","moth-flight":"1.0.0"},
+  "assets": ["orchard-procedural-art-v1","orchard-procedural-audio-v1"],
+  "flowers": [35,49,59],
+  "windInterval": 6,
+  "dangerLimit": 5
+}

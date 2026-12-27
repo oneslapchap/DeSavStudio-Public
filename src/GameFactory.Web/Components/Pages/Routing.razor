@@ -1,0 +1,153 @@
+@page "/routing"
+@using GameFactory.Routing
+@using GameFactory.Dispatch
+@inject IStudio Studio
+@inject IAttemptLedger Ledger
+
+<PageTitle>Model routing · DeSav Studio</PageTitle>
+
+<div class="studio-shell">
+    <header class="studio-top">
+        <a class="wordmark" href="/">DeSav Studio</a>
+        <nav class="studio-nav" aria-label="Studio"><a href="/">Library</a><a href="/routing" aria-current="page">Routing</a></nav>
+        <span class="local-status">Local simulation</span>
+    </header>
+    <main class="studio-content">
+        <div class="section-header"><div><h1>Model routing</h1><p>Live providers are disabled. Approved extra spending €0.</p></div></div>
+        <div class="detail-grid">
+            <section class="panel">
+                <h2>Offline route</h2>
+                <label for="routing-mode">Mode</label>
+                <select id="routing-mode" @bind="mode">
+                    <option>Economy</option><option>Balanced</option><option>Maximum quality</option><option>Manual</option>
+                </select>
+                @if (mode == "Manual")
+                {
+                    <label for="routing-pin">Strict task override</label>
+                    <select id="routing-pin" @bind="modelPin"><option>fake/basic</option><option>fake/advanced</option><option>fake/unavailable</option></select>
+                }
+                <label for="route-fixture">Fixture</label>
+                <select id="route-fixture" @bind="fixture">
+                    <option value="translation">Routine translation</option>
+                    <option value="movement">Complex movement design</option>
+                    <option value="repair">Two failed validations</option>
+                    <option value="limit">Provider rate limit</option>
+                    <option value="live">Live-only generation</option>
+                </select>
+                <div class="button-row">
+                    <button class="action secondary" @onclick="Plan">Dry run</button>
+                    <button class="action primary" @onclick="Run">Run simulation</button>
+                </div>
+                <p class="field-help">Mock cost €0. Up to four attempts with at most three repairs. A job expires after ten minutes. A strict override pauses when unavailable.</p>
+            </section>
+            <section class="panel">
+                <h2>Routing decision</h2>
+                @if (plan is not null)
+                {
+                    <p role="status">@plan.Reason</p>
+                    <dl class="storage-summary">
+                        <dt>Selected</dt><dd>@(plan.Model?.Id ?? "None")</dd>
+                        <dt>Provider</dt><dd>@(plan.Model?.Provider ?? "Unavailable")</dd>
+                        <dt>Estimated extra cost</dt><dd>€0.00</dd>
+                    </dl>
+                    @if (plan.Exclusions.Count > 0)
+                    {
+                        <ul>@foreach (var entry in plan.Exclusions) { <li>@entry.ModelId · @entry.Reason</li> }</ul>
+                    }
+                }
+                @if (result is not null)
+                {
+                    <p role="status">@result.Status · @result.Reason</p>
+                    <ol>
+                        @foreach (var attempt in result.Attempts)
+                        {
+                            <li>@attempt.Plan.Model?.Id · reported @(attempt.ReportedModelId ?? "Unknown") · @attempt.ReplyKind · @(attempt.Accepted ? "Accepted" : "Unaccepted")</li>
+                        }
+                    </ol>
+                }
+            </section>
+            <section class="panel">
+                <h2>Provider status</h2>
+                <p>Two recording fake adapters are available. The OpenAI adapter requires an approved task and a configured cost cap.</p>
+                <h3>Durable attempts</h3>
+                @if (persisted.Count == 0)
+                {
+                    <p>No recorded provider attempts.</p>
+                }
+                else
+                {
+                    <ul>
+                        @foreach (var item in persisted)
+                        {
+                            <li>@item.Reservation.Provider · @item.Reservation.RequestedModel · @item.State · reported @(item.ReportedModel ?? "Unknown")
+                                @if (item.SettledCents is { } cents) { <span> · usage cost €@((cents / 100m).ToString("0.00"))</span> }
+                                else { <span> · reserved @item.Reservation.MaximumCents cents</span> }
+                                @if (item.RetryAt is { } retryAt) { <span> · retry after @retryAt.ToLocalTime().ToString("g")</span> }
+                            </li>
+                        }
+                    </ul>
+                }
+            </section>
+        </div>
+    </main>
+</div>
+
+@code {
+    private string mode = "Balanced";
+    private string modelPin = "fake/basic";
+    private string fixture = "translation";
+    private RoutePlan? plan;
+    private RouteResult? result;
+    private IReadOnlyList<AttemptEntry> persisted = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        mode = (await Studio.ReadAsync()).Settings.ModelPreference;
+        persisted = await Ledger.ReadAsync(CancellationToken.None);
+    }
+
+    private void Plan()
+    {
+        var (router, task) = Scenario();
+        plan = router.Plan(task, DateTimeOffset.UtcNow);
+        result = null;
+    }
+
+    private void Run()
+    {
+        var (router, task) = Scenario();
+        var now = DateTimeOffset.UtcNow;
+        plan = router.Plan(task, now);
+        result = router.Run(task, now, output => output == "valid");
+    }
+
+    private (OfflineRouter Router, RouteTask Task) Scenario()
+    {
+        MockModel[] models =
+        [
+            new("mock-a", "fake/basic", Capability.Text, 2048, 1, 1),
+            new("mock-b", "fake/advanced", Capability.Text | Capability.Code, 16384, 2, 2)
+        ];
+        MockReply[] basic = fixture switch
+        {
+            "repair" => [new(MockReplyKind.Output, "invalid"), new(MockReplyKind.Output, "invalid")],
+            "limit" => [new(MockReplyKind.RateLimited, RetryAt: DateTimeOffset.UtcNow.AddMinutes(2))],
+            _ => []
+        };
+        var task = new RouteTask("dashboard-fixture", fixture == "movement" ? Capability.Code : Capability.Text,
+            fixture == "movement" ? 8000 : 512, "Disposable approved fixture",
+            Mode: fixture == "live" ? RouteMode.LiveOnly : RouteMode.MockAllowed,
+            TaskPreference: mode == "Manual" ? new ModelPreference(modelPin) : null,
+            PreferHigherTier: mode == "Maximum quality");
+        return (new OfflineRouter(models, [new FixtureTransport("mock-a", basic), new FixtureTransport("mock-b", [])]), task);
+    }
+
+    private sealed class FixtureTransport(string provider, IEnumerable<MockReply> replies) : IMockTransport
+    {
+        private readonly Queue<MockReply> responses = new(replies);
+        public string Provider => provider;
+        public MockReply Send(MockRequest request) => responses.TryDequeue(out var reply)
+            ? reply with { ReportedModelId = request.ModelId }
+            : new MockReply(MockReplyKind.Output, "valid", request.ModelId);
+    }
+}
